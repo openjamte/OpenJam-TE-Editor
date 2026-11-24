@@ -1,0 +1,1449 @@
+"""ATTRIBDB player model editor (NBA JAM: On Fire Edition, OpenJam).
+
+    python -I player_editor.py
+
+Pick the game or a mod, pick a player model, change its body, jersey, head,
+shoes and head scale, then Save. Saving writes attribdb_big.ast back into that
+game/mod folder; the first save keeps the untouched file as
+attribdb_big.ast.original. "Restore original" puts that file back.
+"""
+import glob
+import os
+import shutil
+import struct
+import sys
+import tempfile
+import tkinter as tk
+from tkinter import messagebox, ttk
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, ".."))
+import attribdb_io  # noqa: E402
+import tdb  # noqa: E402
+import savefile  # noqa: E402
+import rules  # noqa: E402
+import attrib_edit  # noqa: E402
+import fe_tweaks  # noqa: E402
+import ant_edit  # noqa: E402
+import ant_categories  # noqa: E402
+import interesting  # noqa: E402
+import attrib_categories  # noqa: E402
+from ast_repack import Archive  # noqa: E402  (path added by attribdb_io)
+from dump import Vault, TYPE  # noqa: E402
+from vault import T_COLL  # noqa: E402
+from vlthash import hash32  # noqa: E402
+
+import paths  # noqa: E402
+GAME = paths.GAME_ROOT
+NAMES = paths.ATTRIB_NAMES
+REL = os.path.join("data", "xenon", "bigs", "attribdb_big.ast")
+PLAYER_CLASS = hash32("ge_gen3player") if False else 0xC8F6E072
+MESH_CLASS = 0x9FE8FF84
+REF_FIELDS = ["Body", "Jersey", "Head", "Shoes"]
+u32 = lambda b, o: struct.unpack_from(">I", b, o)[0]
+
+
+def targets():
+    out = [("Base game", os.path.join(GAME, REL))]
+    for d in sorted(glob.glob(os.path.join(GAME, "mods", "*"))):
+        p = os.path.join(d, REL)
+        if os.path.exists(p):
+            out.append(("Mod: " + os.path.basename(d), p))
+    return out
+
+
+class Model:
+    """An unpacked ATTRIBDB with in-memory edits to player-model layout fields."""
+
+    def __init__(self, ast_path):
+        self.ast_path = ast_path
+        self.tmp = tempfile.mkdtemp(prefix="attribdb_")
+        a = Archive(ast_path)
+        for e in a.entries:
+            with open(os.path.join(self.tmp, e["name"]), "wb") as f:
+                f.write(attribdb_io.read_entry(a, e))
+        self.v = Vault(self.tmp, NAMES)
+        self.data = bytearray(self.v.bin)
+        self.vdata = bytearray(self.v.vlt)
+        cls = self.v.classes()
+        self.classes = cls
+        self.fields = {self.v.n(f["key"]): f for f in cls[PLAYER_CLASS]["fields"]}
+        self.players = {}  # name -> layout offset in BIN
+        meshes = []
+        for _k, t, _s, off in self.v.exports:
+            if t != T_COLL:
+                continue
+            key, ck = struct.unpack_from(">II", self.v.vlt, off)
+            if ck == PLAYER_CLASS:
+                lay = self.v.ptr.get(off + 0x1C)
+                name = self.v.n(key)
+                if lay is not None and not name.endswith("_r"):
+                    self.players[name] = lay
+            elif ck == MESH_CLASS:
+                meshes.append(self.v.n(key))
+        meshes.sort()
+        self.mesh_hash = {m: (int(m[1:], 16) if m.startswith("#") else hash32(m)) for m in meshes}
+        self.choices = {
+            "Body": [m for m in meshes if "body" in m and not m.endswith("_r_mesh")],
+            "Jersey": [m for m in meshes if "jersey" in m and not m.endswith("_r_mesh")],
+            "Head": [m for m in meshes if "head" in m and not m.endswith("_r_mesh")],
+            "Shoes": [m for m in meshes if ("shoe" in m or "nike" in m or "adidas" in m or "jordan" in m
+                                            or "reebok" in m or "converse" in m) and not m.endswith("_r_mesh")],
+        }
+
+    PACK_SLOTS = {"Jersey": 0x0C, "Shoes": 0x00, "Head": 0x24, "Body": 0x30}
+
+    def _index_collections(self):
+        if hasattr(self, "coll_off"):
+            return
+        self.coll_off = {}
+        self.textures_by_slot = {k: set() for k in self.PACK_SLOTS}
+        tex_class = 0xED5E8A2C
+        self.texture_hash = {}
+        for _k, t, _s, off in self.v.exports:
+            if t != T_COLL:
+                continue
+            key, ck = struct.unpack_from(">II", self.v.vlt, off)
+            self.coll_off[key] = off
+            if ck == tex_class:
+                self.texture_hash[self.v.n(key)] = key
+        for pk in self._all_packs():
+            lay = self.v.ptr.get(self.coll_off[pk] + 0x1C)
+            for slot, o in self.PACK_SLOTS.items():
+                k = u32(self.data, lay + o + 4)
+                if k:
+                    self.textures_by_slot[slot].add(self.v.n(k))
+        self.textures_by_slot = {k: sorted(v) for k, v in self.textures_by_slot.items()}
+
+    def _all_packs(self):
+        pack_class = 0xD7FD12B1
+        for _k, t, _s, off in self.v.exports:
+            if t == T_COLL and u32(self.v.vlt, off + 4) == pack_class and self.v.ptr.get(off + 0x1C) is not None:
+                yield u32(self.v.vlt, off)
+
+    def packs(self, player):
+        """[(pack key, layout offset)] for the player's uniforms, via its texture pack collection."""
+        self._index_collections()
+        lay = self.players[player]
+        tpc = u32(self.data, lay + 4)  # first layout field: RefSpec to the texture pack collection
+        off = self.coll_off.get(tpc)
+        if off is None:
+            return []
+        nent = u32(self.v.vlt, off + 0x14)
+        _nt, tl = struct.unpack_from(">HH", self.v.vlt, off + 0x18)
+        base = off + 0x20 + tl * 4
+        items = hash32("Items")
+        for i in range(nent):
+            if u32(self.v.vlt, base + i * 12) == items:
+                arr = self.v.ptr.get(base + i * 12 + 4)
+                if arr is None:
+                    return []
+                count, _cap, esize, _p = struct.unpack_from(">HHHH", self.v.bin, arr)
+                out = []
+                for j in range(count):
+                    pk = u32(self.v.bin, arr + 8 + j * esize + 4)
+                    poff = self.coll_off.get(pk)
+                    play = self.v.ptr.get(poff + 0x1C) if poff is not None else None
+                    if play is not None:
+                        out.append((pk, play))
+                return out
+        return []
+
+    def pack_get(self, play, slot):
+        k = u32(self.data, play + self.PACK_SLOTS[slot] + 4)
+        return self.v.n(k) if k else ""
+
+    def pack_set(self, play, slot, texture):
+        if texture not in self.texture_hash:
+            raise ValueError("unknown texture %r" % texture)
+        struct.pack_into(">I", self.data, play + self.PACK_SLOTS[slot] + 4, self.texture_hash[texture])
+
+    def get(self, player, field):
+        f = self.fields[field]
+        at = self.players[player] + f["offset"]
+        t = TYPE.get(f["type"])
+        if t == "RefSpec":
+            return self.v.n(u32(self.data, at + 4))
+        if t == "Float":
+            return "%g" % struct.unpack_from(">f", self.data, at)[0]
+        if t == "Text":
+            return self.v.value(f["type"], self.data, at, 4).strip("'")
+        return str(struct.unpack_from(">i", self.data, at)[0])
+
+    def set(self, player, field, value):
+        f = self.fields[field]
+        at = self.players[player] + f["offset"]
+        t = TYPE.get(f["type"])
+        if t == "RefSpec":
+            if value not in self.mesh_hash:
+                raise ValueError("unknown mesh %r" % value)
+            struct.pack_into(">I", self.data, at + 4, self.mesh_hash[value])
+        elif t == "Float":
+            struct.pack_into(">f", self.data, at, float(value))
+        else:
+            raise ValueError("field %s is read-only here" % field)
+
+    def dirty(self):
+        return self.data != self.v.bin or self.vdata != self.v.vlt
+
+    def save(self):
+        out_dir = tempfile.mkdtemp(prefix="attribdb_out_")
+        with open(os.path.join(out_dir, "ATTRIBDB_VLT"), "wb") as f:
+            f.write(self.vdata)
+        with open(os.path.join(out_dir, "ATTRIBDB_BIN"), "wb") as f:
+            f.write(self.data)
+        backup = self.ast_path + ".original"
+        if not os.path.exists(backup):
+            shutil.copy2(self.ast_path, backup)
+        new = self.ast_path + ".new"
+        attribdb_io.pack(self.ast_path, out_dir, new)  # verifies by reading back
+        os.replace(new, self.ast_path)
+        self.v.bin = bytes(self.data)
+        self.v.vlt = bytes(self.vdata)
+
+
+DB_REL = os.path.join("data", "xenon", "database")
+RATINGS = ["Rating_Speed", "Rating_3PT_Shooting", "Rating_2PT_Shooting", "Rating_Dunk", "Rating_Pass",
+           "Rating_Dribble", "Rating_Steal", "Rating_Block", "Rating_Strength", "Rating_Clutch"]
+PACKAGES = ["Dunk_Package", "Shot_Package", "Loco_Package"]
+DETAILS = ["FirstName", "LastName", "TeamId", "JerseyNum", "Height", "ScaledHeight", "Weight",
+           "Handedness", "BirthYear", "BirthMonth", "BirthDay", "HotSpot_Id", "Archetype",
+           "JerseyPackType", "SpeechID", "AssetID", "AttribKey", "ReflectionKey", "Rating_Overall",
+           "RosterPosition", "Unlocked", "Online", "Tendency_Perimeter", "Tendency_Fadeaway",
+           "Tendency_Steal", "Tendency_Anklebreaker", "Challenge_Base", "Challenge_Aggression",
+           "Challenge_Block", "Challenge_Shove", "Challenge_Spin", "Challenge_Defensive_Lag"]
+TEAM_FIELDS = ["City", "Name", "Abbreviation", "PrimaryColour", "SecondaryColour", "BenchColour",
+               "Overall", "Division", "Category", "Environment", "Unlocked", "SpeechID", "AssetID",
+               "RenderAssetID", "CC_MapLocX", "CC_MapLocY"]
+HELP = {
+    "Height": "inches; also updates ScaledHeight",
+    "ScaledHeight": "model size; stock = inches x 0.0117 + 0.1",
+    "TeamId": "99 hides the player",
+    "Handedness": "l, r (m = JAMbots)",
+    "HotSpot_Id": "see the guide's hot spot image",
+    "AttribKey": "player model in ATTRIBDB",
+    "ReflectionKey": "usually <AttribKey>_r",
+    "Rating_Overall": "sort order on team select",
+    "Unlocked": "1 = available without the Jam Store",
+    "PrimaryColour": "0xRRGGBB",
+    "SecondaryColour": "0xRRGGBB",
+}
+
+
+class Table:
+    """One bounce.db table with values shown the way the game means them (stored + range minimum)."""
+
+    def __init__(self, db, name, meta_root):
+        self.db, self.t = db, db.tables[name]
+        self.low, self.high = {}, {}
+        self.warning = ""
+        for te in meta_root.iter("table"):
+            if te.get("name") == name:
+                for fe in te.iter("field"):
+                    if fe.get("type") == "DBOFIELDTYPE_INTEGER":
+                        self.low[fe.get("name")] = int(fe.get("rangelow") or 0)
+                        self.high[fe.get("name")] = int(fe.get("rangehigh") or 0)
+
+    def get(self, row, f):
+        v = self.t.get(row, f)
+        if isinstance(v, float):
+            return round(v, 4)
+        return v + self.low.get(f, 0) if isinstance(v, int) else v
+
+    def set(self, row, f, v):
+        cur = self.t.get(row, f)
+        if isinstance(cur, float):
+            self.t.set(row, f, float(v))
+        elif isinstance(cur, int):
+            v = int(str(v), 0)
+            lo, hi = self.low.get(f, 0), self.high.get(f, 0)
+            bits = self.t.fields[self.t.short_of(f)][2]
+            top = lo + (1 << bits) - 1
+            if not lo <= v <= top:
+                raise ValueError("%s can only hold %d to %d (it has %d bits)" % (f, lo, top, bits))
+            self.t.set(row, f, v - lo)
+            self.warning = ("%s = %d is outside EA's normal range %d-%d; it may behave oddly in game"
+                            % (f, v, lo, hi)) if hi > lo and not lo <= v <= hi else ""
+        else:
+            self.t.set(row, f, str(v))
+
+
+class Roster:
+    def __init__(self, root):
+        import xml.etree.ElementTree as ET
+        self.path = os.path.join(root, DB_REL, "bounce.db")
+        meta = os.path.join(root, DB_REL, "bounce-meta.xml")
+        if not os.path.exists(meta):
+            meta = os.path.join(GAME, DB_REL, "bounce-meta.xml")
+        self.db = tdb.DB(self.path, meta)
+        mroot = ET.parse(meta).getroot()
+        self.orig = bytes(self.db.data)
+        self.p = Table(self.db, "player", mroot)
+        self.tm = Table(self.db, "team", mroot)
+        self.teams = {}  # id -> label
+        self.team_rows = {}  # label -> row
+        for r in self.tm.t.rows():
+            tid = self.tm.get(r, "ID")
+            label = "%d  %s %s" % (tid, self.tm.get(r, "City"), self.tm.get(r, "Name"))
+            self.teams[tid] = label
+            self.team_rows[label] = r
+        self.teams[99] = "99  (hidden)"
+        self.refresh_rows()
+        self.packages = {f: sorted({self.p.get(r, f) for r in self.p.t.rows()} - {""}) for f in PACKAGES}
+
+    def refresh_rows(self):
+        self.rows = {}
+        for r in self.p.t.rows():
+            if self.p.get(r, "Deleted"):
+                continue
+            name = ("%s %s" % (self.p.get(r, "FirstName"), self.p.get(r, "LastName"))).strip()
+            self.rows["%s  [#%d]" % (name or self.p.get(r, "AttribKey"), self.p.get(r, "ID"))] = r
+
+    def free_slots(self):
+        return [r for r in self.p.t.rows() if self.p.get(r, "Deleted")]
+
+    def duplicate(self, row):
+        """Copy a player into an empty (Deleted) slot, keeping that slot's ID. Returns the new row."""
+        free = self.free_slots()
+        if not free:
+            raise ValueError("no empty player slots left")
+        new = free[0]
+        t = self.p.t
+        new_id = self.p.get(new, "ID")
+        a = t.recstart + row * t.reclen
+        b = t.recstart + new * t.reclen
+        self.db.data[b:b + t.reclen] = self.db.data[a:a + t.reclen]
+        self.p.set(new, "ID", new_id)
+        self.p.set(new, "Deleted", 0)
+        self.p.set(new, "LastName", (self.p.get(row, "LastName") + " II")[:13])
+        pu = self.db.tables["playerunlocks"]
+        if new < pu.count and row < pu.count:
+            pu.set(new, "Unlocked", pu.get(row, "Unlocked"))
+        self.refresh_rows()
+        return new
+
+    def dirty(self):
+        return bytes(self.db.data) != self.orig
+
+    def save(self):
+        backup = self.path + ".original"
+        if not os.path.exists(backup):
+            shutil.copy2(self.path, backup)
+        new = self.path + ".new"
+        self.db.save(new)
+        if tdb.DB(new).check():
+            raise RuntimeError("CRC check failed on the written file; nothing was replaced")
+        os.replace(new, self.path)
+        self.orig = bytes(self.db.data)
+
+    def restore(self):
+        backup = self.path + ".original"
+        if os.path.exists(backup):
+            shutil.copy2(backup, self.path)
+
+
+class FieldGrid(ttk.Frame):
+    """Label + entry rows bound to a getter/setter; commits on Enter or leaving the box."""
+
+    def __init__(self, parent, fields, columns=2, widths=None, choices=None):
+        super().__init__(parent)
+        self.vars, self.widgets, self.fields = {}, {}, fields
+        self.on_change = None
+        choices = choices or {}
+        per = (len(fields) + columns - 1) // columns
+        for i, f in enumerate(fields):
+            c, r = divmod(i, per)
+            ttk.Label(self, text=f.replace("_", " ")).grid(row=r, column=c * 3, sticky="w", padx=(0 if c == 0 else 14, 4))
+            v = tk.StringVar()
+            if f in choices:
+                w = ttk.Combobox(self, textvariable=v, width=(widths or {}).get(f, 22), state="readonly")
+                w.bind("<<ComboboxSelected>>", lambda e, f=f: self.commit(f))
+            else:
+                w = ttk.Entry(self, textvariable=v, width=(widths or {}).get(f, 14))
+                w.bind("<Return>", lambda e, f=f: self.commit(f))
+                w.bind("<FocusOut>", lambda e, f=f: self.commit(f))
+            w.grid(row=r, column=c * 3 + 1, sticky="w", pady=1)
+            if f in HELP:
+                tip = ttk.Label(self, text=HELP[f], foreground="#888")
+                tip.grid(row=r, column=c * 3 + 2, sticky="w")
+            self.vars[f], self.widgets[f] = v, w
+        self.loading = False
+
+    def load(self, values):
+        self.loading = True
+        for f, v in self.vars.items():
+            v.set(values.get(f, ""))
+        self.loading = False
+
+    def commit(self, f):
+        if not self.loading and self.on_change:
+            self.on_change(f, self.vars[f].get())
+
+
+class App(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("NBA JAM OFE Editor")
+        # A normal window covering most of the screen (not maximised), centred.
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        w, h = max(900, int(sw * 0.75)), max(500, int(sh * 0.8))
+        self.geometry("%dx%d+%d+%d" % (w, h, (sw - w) // 2, max(0, (sh - h) // 2 - 20)))
+        self.minsize(900, 500)
+        self.model = self.roster = None
+        self.tlist = targets()
+
+        top = ttk.Frame(self, padding=8)
+        top.pack(side="top", fill="x")
+        ttk.Label(top, text="Game / mod:").pack(side="left")
+        self.target = ttk.Combobox(top, state="readonly", width=70, values=[t[0] for t in self.tlist])
+        self.target.pack(side="left", padx=6)
+        self.target.bind("<<ComboboxSelected>>", lambda e: self.load())
+        ttk.Button(top, text="Textures...", command=self.open_textures).pack(side="right")
+
+        # Packed before the tabs and at the bottom, so it is always visible.
+        bottom = ttk.Frame(self, padding=8)
+        bottom.pack(side="bottom", fill="x")
+        ttk.Button(bottom, text="Restore originals", command=self.restore).pack(side="right")
+        ttk.Button(bottom, text="Save", command=self.save).pack(side="right", padx=6)
+        self.status = ttk.Label(bottom, text="Pick the base game or a mod to start.")
+        self.status.pack(side="left")
+
+        self.nb = ttk.Notebook(self)
+        self.nb.pack(side="top", fill="both", expand=True, padx=8)
+        self.build_players(self.scroll_tab("Players"))
+        self.build_teams(self.scroll_tab("Teams"))
+        self.build_saves(self.scroll_tab("Save game"))
+        self.build_rules(ttk.Frame(self.nb, padding=6))
+        self.build_advanced(ttk.Frame(self.nb, padding=6))
+        self.build_dunks(ttk.Frame(self.nb, padding=6))
+        self.protocol("WM_DELETE_WINDOW", self.quit_app)
+
+    def scroll_tab(self, title):
+        """A notebook page whose contents scroll both ways when the window is too small."""
+        outer = ttk.Frame(self.nb)
+        self.nb.add(outer, text=title)
+        canvas = tk.Canvas(outer, highlightthickness=0)
+        vs = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+        hs = ttk.Scrollbar(outer, orient="horizontal", command=canvas.xview)
+        inner = ttk.Frame(canvas, padding=6)
+        win = canvas.create_window((0, 0), window=inner, anchor="nw")
+
+        def fit(_e=None):
+            canvas.configure(scrollregion=canvas.bbox("all"))
+            # stretch the page to the window when there is room, so lists can grow
+            canvas.itemconfigure(win, width=max(inner.winfo_reqwidth(), canvas.winfo_width()),
+                                 height=max(inner.winfo_reqheight(), canvas.winfo_height()))
+        inner.bind("<Configure>", fit)
+        canvas.bind("<Configure>", fit)
+        canvas.configure(yscrollcommand=vs.set, xscrollcommand=hs.set)
+        vs.pack(side="right", fill="y")
+        hs.pack(side="bottom", fill="x")
+        canvas.pack(side="left", fill="both", expand=True)
+        canvas.bind_all("<MouseWheel>", lambda e: self._wheel(e), add="+")
+        outer._canvas = canvas
+        inner._title = title
+        return inner
+
+    def _wheel(self, e):
+        w = self.winfo_containing(e.x_root, e.y_root)
+        while w is not None and not isinstance(w, (tk.Listbox, tk.Canvas)):
+            w = w.master
+        if isinstance(w, tk.Canvas):
+            w.yview_scroll(int(-e.delta / 120), "units")
+
+    # ---------------------------------------------------------------- players
+    def build_players(self, tab):
+        left = ttk.Frame(tab)
+        left.pack(side="left", fill="y")
+        self.search = tk.StringVar()
+        self.search.trace_add("write", lambda *a: self.fill_players())
+        ttk.Entry(left, textvariable=self.search).pack(fill="x")
+        self.plist = tk.Listbox(left, width=32, exportselection=False)
+        self.plist.pack(fill="y", expand=True)
+        self.plist.bind("<<ListboxSelect>>", lambda e: self.show())
+
+        right = ttk.Frame(tab, padding=(10, 0))
+        right.pack(side="left", fill="both", expand=True)
+        self.title_lbl = ttk.Label(right, text="", font=("Segoe UI", 12, "bold"))
+        self.title_lbl.pack(anchor="w")
+        row1 = ttk.Frame(right)
+        row1.pack(fill="x", pady=4)
+
+        mf = ttk.LabelFrame(row1, text="Model (ATTRIBDB)", padding=6)
+        mf.pack(side="left", anchor="n")
+        self.boxes = {}
+        for i, f in enumerate(REF_FIELDS):
+            ttk.Label(mf, text=f).grid(row=i, column=0, sticky="w", pady=2)
+            cb = ttk.Combobox(mf, state="readonly", width=32)
+            cb.grid(row=i, column=1, sticky="w")
+            cb.bind("<<ComboboxSelected>>", lambda e, f=f: self.change_model(f))
+            self.boxes[f] = cb
+        ttk.Label(mf, text="HeadScale").grid(row=4, column=0, sticky="w", pady=2)
+        self.scale = tk.StringVar()
+        sc = ttk.Spinbox(mf, from_=0.01, to=10.0, increment=0.05, textvariable=self.scale, width=8,
+                         command=lambda: self.change_model("HeadScale"))
+        sc.grid(row=4, column=1, sticky="w")
+        for ev in ("<Return>", "<FocusOut>"):
+            sc.bind(ev, lambda e: self.change_model("HeadScale"))
+        self.shared = ttk.Label(mf, text="", foreground="#a50", wraplength=280)
+        self.shared.grid(row=5, column=0, columnspan=2, sticky="w")
+
+        wf = ttk.LabelFrame(row1, text="What this player wears (texture pictures)", padding=6)
+        wf.pack(side="left", anchor="n", padx=(10, 0))
+        self.wear = {}
+        for c, title in enumerate(("Uniform 1", "Uniform 2")):
+            lbl = ttk.Label(wf, text=title, font=("Segoe UI", 9, "bold"))
+            lbl.grid(row=0, column=c * 2 + 1, sticky="w")
+            self.wear[(c, "title")] = lbl
+            for r, slot in enumerate(("Jersey", "Shoes", "Head", "Body"), start=1):
+                if c == 0:
+                    ttk.Label(wf, text=slot).grid(row=r, column=0, sticky="w")
+                cb = ttk.Combobox(wf, width=27)
+                cb.grid(row=r, column=c * 2 + 1, sticky="w", pady=1)
+                cb.bind("<<ComboboxSelected>>", lambda e, c=c, slot=slot: self.change_wear(c, slot))
+                cb.bind("<Return>", lambda e, c=c, slot=slot: self.change_wear(c, slot))
+                ttk.Button(wf, text="View", width=5,
+                           command=lambda c=c, slot=slot: self.view_texture(c, slot)).grid(row=r, column=c * 2 + 2, padx=(2, 8))
+                self.wear[(c, slot)] = cb
+        ttk.Label(wf, text="Pick any texture used in that slot by any player, or type a name.",
+                  foreground="#888").grid(row=5, column=0, columnspan=5, sticky="w")
+
+        rf = ttk.LabelFrame(row1, text="Ratings and animations", padding=6)
+        rf.pack(side="left", anchor="n", padx=10)
+        self.ratings = FieldGrid(rf, RATINGS + PACKAGES, columns=1,
+                                 widths={f: 26 for f in PACKAGES} | {f: 6 for f in RATINGS},
+                                 choices={f: 1 for f in PACKAGES})
+        self.ratings.pack()
+        self.ratings.on_change = self.change_player
+
+        df = ttk.LabelFrame(right, text="Details (bounce.db)", padding=6)
+        df.pack(fill="x", pady=6)
+        self.details = FieldGrid(df, DETAILS, columns=2,
+                                 widths={"TeamId": 26, "AttribKey": 26, "ReflectionKey": 26},
+                                 choices={"TeamId": 1, "AttribKey": 1, "ReflectionKey": 1})
+        self.details.pack(anchor="w")
+        self.details.on_change = self.change_player
+        bar = ttk.Frame(right)
+        bar.pack(anchor="w")
+        ttk.Button(bar, text="Duplicate into free slot", command=self.duplicate).pack(side="left")
+        ttk.Button(bar, text="Remove from roster (hide)", command=self.hide_player).pack(side="left", padx=6)
+        self.slots_lbl = ttk.Label(bar, text="", foreground="#555")
+        self.slots_lbl.pack(side="left", padx=6)
+
+    def duplicate(self):
+        row, _key = self.sel()
+        if row is None:
+            return
+        try:
+            new = self.roster.duplicate(row)
+        except ValueError as ex:
+            messagebox.showerror("Duplicate", str(ex))
+            return
+        label = next(l for l, r in self.roster.rows.items() if r == new)
+        self.search.set("")
+        self.fill_players()
+        idx = list(self.plist.get(0, "end")).index(label)
+        self.plist.selection_clear(0, "end")
+        self.plist.selection_set(idx)
+        self.plist.see(idx)
+        self.show()
+        self.slots_lbl.config(text="%d free slots" % len(self.roster.free_slots()))
+        self.status.config(text="Added %s - rename it, pick a team and model, then Save" % label)
+
+    def hide_player(self):
+        row, _key = self.sel()
+        if row is None:
+            return
+        self.roster.p.set(row, "TeamId", 99)
+        self.show()
+        self.status.config(text="Hidden (team 99) - not saved")
+
+    def fill_players(self):
+        if not self.roster:
+            return
+        q = self.search.get().lower()
+        self.plist.delete(0, "end")
+        for p in sorted(self.roster.rows, key=str.lower):
+            if q in p.lower():
+                self.plist.insert("end", p)
+
+    def sel(self):
+        s = self.plist.curselection()
+        if not s:
+            return None, None
+        row = self.roster.rows[self.plist.get(s[0])]
+        return row, self.roster.p.get(row, "AttribKey")
+
+    def show(self):
+        row, key = self.sel()
+        if row is None:
+            return
+        r, m = self.roster, self.model
+        self.title_lbl.config(text=self.plist.get(self.plist.curselection()[0]))
+        users = [l for l, x in r.rows.items() if r.p.get(x, "AttribKey") == key]
+        self.shared.config(text=("Model %s is shared with %d other roster entries; model changes affect them too"
+                                 % (key, len(users) - 1)) if len(users) > 1 else "Model: " + key)
+        if key in m.players:
+            for f, cb in self.boxes.items():
+                cb.set(m.get(key, f))
+            self.scale.set(m.get(key, "HeadScale"))
+        else:
+            for cb in self.boxes.values():
+                cb.set("")
+            self.scale.set("")
+            self.shared.config(text="Model %r not found in ATTRIBDB" % key)
+        self.show_wear(key)
+        vals = {f: r.p.get(row, f) for f in RATINGS + PACKAGES + DETAILS}
+        vals["TeamId"] = r.teams.get(vals["TeamId"], str(vals["TeamId"]))
+        self.ratings.load(vals)
+        self.details.load(vals)
+
+    def show_wear(self, key):
+        m = self.model
+        packs = m.packs(key) if key in m.players else []
+        self.cur_packs = packs
+        for c in range(2):
+            have = c < len(packs)
+            names = {slot: (m.pack_get(packs[c][1], slot) if have else "") for slot in m.PACK_SLOTS}
+            kind = "home" if "home" in names["Jersey"] else "away" if "away" in names["Jersey"] else ""
+            self.wear[(c, "title")].config(text="Uniform %d %s" % (c + 1, "(%s)" % kind if kind else ""))
+            for slot in m.PACK_SLOTS:
+                cb = self.wear[(c, slot)]
+                cb["values"] = m.textures_by_slot[slot]
+                cb.set(names[slot])
+                cb.configure(state="normal" if have else "disabled")
+
+    def change_wear(self, c, slot):
+        row, key = self.sel()
+        if row is None or c >= len(getattr(self, "cur_packs", [])):
+            return
+        val = self.wear[(c, slot)].get().strip()
+        play = self.cur_packs[c][1]
+        if not val or val == self.model.pack_get(play, slot):
+            return
+        try:
+            self.model.pack_set(play, slot, val)
+            self.status.config(text="%s uniform %d %s -> %s (not saved)" % (key, c + 1, slot, val))
+        except ValueError as ex:
+            messagebox.showerror("Texture", str(ex))
+            self.show_wear(key)
+
+    def view_texture(self, c, slot):
+        name = self.wear[(c, slot)].get().strip()
+        if not name:
+            return
+        try:
+            import texture_browser
+        except ImportError as ex:
+            messagebox.showerror("Textures", "The texture browser needs Pillow (run with the .venv Python).\n%s" % ex)
+            return
+        texture_browser.Browser(self, self.game_root(), archive="xenon\\bigs\\ge_player_big.ast", select=name)
+
+    def change_model(self, field):
+        row, key = self.sel()
+        if row is None or key not in self.model.players:
+            return
+        try:
+            val = self.scale.get() if field == "HeadScale" else self.boxes[field].get()
+            if self.model.get(key, field) != val:
+                self.model.set(key, field, val)
+                self.status.config(text="%s.%s -> %s (not saved)" % (key, field, val))
+        except ValueError as ex:
+            messagebox.showerror("Invalid value", str(ex))
+            self.show()
+
+    def change_player(self, field, val):
+        row, _key = self.sel()
+        if row is None:
+            return
+        p = self.roster.p
+        try:
+            if field == "TeamId":
+                val = val.split()[0]
+            if str(p.get(row, field)) == str(val):
+                return
+            p.set(row, field, val)
+            warn = p.warning
+            if field == "Height":
+                p.set(row, "ScaledHeight", round(int(val) * 0.0117 + 0.1, 4))
+            self.status.config(text="%s -> %s (not saved)%s" % (field, val, ("   WARNING: " + warn) if warn else ""))
+        except ValueError as ex:
+            messagebox.showerror("Invalid value", str(ex))
+        self.show()
+
+    # ------------------------------------------------------------------ teams
+    def build_saves(self, tab):
+        self.progress = None
+        top = ttk.Frame(tab)
+        top.pack(fill="x")
+        ttk.Label(top, text="Progress save:").pack(side="left")
+        self.save_pick = ttk.Combobox(top, state="readonly", width=90)
+        self.save_pick.pack(side="left", padx=6)
+        self.save_pick.bind("<<ComboboxSelected>>", lambda e: self.load_progress())
+        ttk.Label(tab, text="Close the game before saving here, or it will overwrite these changes. "
+                  "Every save is backed up first.", foreground="#a50").pack(anchor="w", pady=4)
+        acts = ttk.Frame(tab)
+        acts.pack(anchor="w", pady=4)
+        ttk.Button(acts, text="Unlock all players", command=lambda: self.progress_action("players")).pack(side="left")
+        ttk.Button(acts, text="Unlock all teams", command=lambda: self.progress_action("teams")).pack(side="left", padx=6)
+        ttk.Button(acts, text="Unlock all Jam Store items",
+                   command=lambda: self.progress_action("store")).pack(side="left", padx=6)
+        ttk.Button(acts, text="Unlock + own all Jam Store items",
+                   command=lambda: self.progress_action("buy")).pack(side="left")
+        ttk.Button(acts, text="Complete all challenges (unlocks privileges + boss battles)",
+                   command=lambda: self.progress_action("challenges")).pack(side="left", padx=6)
+        ttk.Button(acts, text="Save progress", command=self.save_progress).pack(side="left", padx=18)
+        self.save_info = ttk.Label(tab, text="", foreground="#555")
+        self.save_info.pack(anchor="w")
+        pf = ttk.LabelFrame(tab, text="Profile", padding=6)
+        pf.pack(fill="both", expand=True, pady=6)
+        self.prof_fields = ["Credits", "Exp", "ExpLevel", "Name", "Title", "Icon", "Background", "Wins", "Losses",
+                            "WinsVsAI", "GamesPlayed", "MatchesPlayed", "WinStreak", "BestWin", "Points",
+                            "DunksMade", "3PtsMade", "2PtsMade", "BlocksMade", "StealsMade", "ShovesMade",
+                            "AlleyoopsMade", "OnFire", "TeamFire", "BbSmashed", "CreditsEarned", "CreditsSpent",
+                            "JamSessions", "PlayedTime", "CareerTime"]
+        self.prof = FieldGrid(pf, self.prof_fields, columns=3)
+        self.prof.pack(anchor="w")
+        self.prof.on_change = self.change_profile
+
+    def mod_id(self):
+        path = self.model.ast_path
+        mods = os.path.join(GAME, "mods") + os.sep
+        return path[len(mods):].split(os.sep)[0] if path.startswith(mods) else "base"
+
+    def fill_saves(self):
+        self.saves = savefile.find_saves(GAME, self.mod_id())
+        self.save_pick["values"] = [os.path.relpath(p, os.path.join(GAME, "saves")) for p in self.saves]
+        self.progress = None
+        self.prof.load({})
+        if self.saves:
+            self.save_pick.current(len(self.saves) - 1)
+            self.load_progress()
+        else:
+            self.save_pick.set("")
+            self.save_info.config(text="No progress save for this game/mod yet - play it once first.")
+
+    def load_progress(self):
+        path = self.saves[self.save_pick.current()]
+        try:
+            self.progress = savefile.ProgressSave(path, os.path.join(GAME, DB_REL, "bounce-meta.xml"))
+        except Exception as ex:
+            self.progress = None
+            self.save_info.config(text="Cannot open: %s" % ex)
+            return
+        self.show_progress()
+
+    def show_progress(self):
+        db = self.progress.db
+        up, pu, si = db.tables["userprofile"], db.tables["playerunlocks"], db.tables["storeitems"]
+        self.prof.load({f: up.get(0, f) for f in self.prof_fields})
+        locked = sum(1 for r in pu.rows() if not pu.get(r, "Unlocked"))
+        owned = sum(1 for r in si.rows() if si.get(r, "Purchased"))
+        tt = db.tables["team"]
+        tlocked = sum(1 for r in tt.rows() if not tt.get(r, "Unlocked"))
+        ach = db.tables["achievement"]
+        done = sum(1 for r in ach.rows() if ach.get(r, "Achieved"))
+        self.save_info.config(text="Locked teams: %d of %d    Locked players: %d of %d    Jam Store items owned: %d of %d    Challenges done: %d of %d%s" % (
+            tlocked, tt.count, locked, pu.count, owned, si.count, done, ach.count, "    (unsaved changes)" if self.progress.dirty() else ""))
+
+    def change_profile(self, field, val):
+        if not self.progress:
+            return
+        up = self.progress.db.tables["userprofile"]
+        try:
+            if str(up.get(0, field)) != str(val):
+                up.set(0, field, val if field == "Name" else int(val))
+        except ValueError as ex:
+            messagebox.showerror("Invalid value", str(ex))
+        self.show_progress()
+
+    def progress_action(self, what):
+        if not self.progress:
+            return
+        if what == "players":
+            msg = "%d players unlocked" % self.progress.unlock_all_players()
+        elif what == "teams":
+            msg = "%d teams unlocked (cut 'INVALID' teams left locked)" % self.progress.unlock_all_teams()
+        elif what == "challenges":
+            msg = "%d challenges marked complete" % self.progress.complete_challenges()
+        else:
+            msg = "%d store items changed" % self.progress.unlock_store(purchase=(what == "buy"))
+        self.show_progress()
+        self.status.config(text=msg + " (not saved - press Save progress)")
+
+    def save_progress(self):
+        if not self.progress or not self.progress.dirty():
+            self.status.config(text="No save changes.")
+            return
+        if not messagebox.askyesno("Save progress", "Is the game closed? It overwrites the save while running."):
+            return
+        try:
+            self.progress.save(os.path.join(HERE, "..", "save_backups", self.mod_id()))
+        except Exception as ex:
+            messagebox.showerror("Save failed", str(ex))
+            return
+        self.show_progress()
+        self.status.config(text="Progress saved (a backup is in save_backups).")
+
+    ALL_MODES = "All modes (change everywhere)"
+    INTRO = os.path.join("data", "common", "fmv")
+
+    def build_rules(self, tab):
+        self.nb.add(tab, text="Rules")
+        self.ruleset = None
+        top = ttk.Frame(tab)
+        top.pack(fill="x")
+        ttk.Label(top, text="Mode:").pack(side="left")
+        self.mode_pick = ttk.Combobox(top, state="readonly", width=60)
+        self.mode_pick.pack(side="left", padx=6)
+        self.mode_pick.bind("<<ComboboxSelected>>", lambda e: self.show_rules())
+        self.intro_var = tk.BooleanVar()
+        ttk.Checkbutton(top, text="Skip EA Sports intro video (experimental)", variable=self.intro_var,
+                        command=self.toggle_intro).pack(side="right")
+        self.boot_var = tk.BooleanVar()
+        ttk.Checkbutton(top, text="Skip legal / logo / ESRB screens", variable=self.boot_var,
+                        command=self.toggle_boot).pack(side="right", padx=12)
+        self.autosave_var = tk.BooleanVar()
+        ttk.Checkbutton(top, text="Skip autosave notice (experimental)", variable=self.autosave_var,
+                        command=self.toggle_autosave).pack(side="right", padx=12)
+        ttk.Label(tab, text="Default = what a match uses unless you change it in the game menu.  "
+                  "Options = choices the menu offers: a list like 2,3,5 or min-max:step like 0-10:1.  "
+                  "Settings EA hid may show odd labels if you put them in the menu.",
+                  foreground="#888", wraplength=1100, justify="left").pack(anchor="w", pady=4)
+        holder = ttk.Frame(tab)
+        holder.pack(fill="both", expand=True)
+        canvas = tk.Canvas(holder, highlightthickness=0)
+        sb = ttk.Scrollbar(holder, orient="vertical", command=canvas.yview)
+        self.rules_frame = ttk.Frame(canvas)
+        self.rules_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=self.rules_frame, anchor="nw")
+        canvas.configure(yscrollcommand=sb.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+
+    def game_root(self):
+        return self.model.ast_path[: -len(REL)]
+
+    def fill_rules(self):
+        self.ruleset = rules.Rules(self.game_root())
+        self.mode_files = self.ruleset.modes()
+        labels = [self.ALL_MODES] + ["%s  (%s)" % (self.ruleset.names.get(f, f[:-4]), f) for f in self.mode_files]
+        self.mode_pick["values"] = labels
+        self.mode_pick.current(0)
+        fmv = os.path.join(self.game_root(), self.INTRO)
+        self.intro_var.set(bool(glob.glob(os.path.join(fmv, "EASbrand*.vp6.disabled"))))
+        try:
+            self.boot_var.set(fe_tweaks.boot_screen_state(self.game_root()) == "skipped")
+            self.autosave_var.set(fe_tweaks.autosave_skip_state(self.game_root()) == "skipped")
+        except Exception:
+            self.boot_var.set(False)
+        self.show_rules()
+
+    def show_rules(self):
+        for w in self.rules_frame.winfo_children():
+            w.destroy()
+        rs = self.ruleset
+        sel = self.mode_pick.current()
+        fname = None if sel <= 0 else self.mode_files[sel - 1]
+        if fname is None:
+            data = {t: {"default": d, "range": r, "_shown": sh == n, "_info": "%d modes, shown in %d" % (n, sh)}
+                    for t, (d, r, n, sh) in rs.summary().items()}
+        else:
+            data = {t: dict(a, _shown=(a.get("visible") == "true" and a.get("editable") == "true"), _info="")
+                    for t, a in rs.settings(fname).items()}
+        for c, h in enumerate(["Setting", "Default", "Options", "In game menu", ""]):
+            ttk.Label(self.rules_frame, text=h, font=("Segoe UI", 9, "bold")).grid(row=0, column=c, sticky="w", padx=4)
+        order = list(rules.LABELS) + sorted(t for t in data if t not in rules.LABELS)
+        r = 1
+        for t in order:
+            if t not in data:
+                continue
+            a = data[t]
+            ttk.Label(self.rules_frame, text=rules.LABELS.get(t, t)).grid(row=r, column=0, sticky="w", padx=4)
+            for c, attr, w in ((1, "default", 8), (2, "range", 26)):
+                v = tk.StringVar(value=a.get(attr, ""))
+                e = ttk.Entry(self.rules_frame, textvariable=v, width=w)
+                e.grid(row=r, column=c, sticky="w", padx=4, pady=1)
+                for ev in ("<Return>", "<FocusOut>"):
+                    e.bind(ev, lambda _e, t=t, attr=attr, v=v, f=fname: self.change_rule(f, t, attr, v.get()))
+            bv = tk.BooleanVar(value=a["_shown"])
+            ttk.Checkbutton(self.rules_frame, variable=bv,
+                            command=lambda t=t, bv=bv, f=fname: self.rule_menu(f, t, bv.get())).grid(row=r, column=3)
+            ttk.Label(self.rules_frame, text=a["_info"], foreground="#888").grid(row=r, column=4, sticky="w")
+            r += 1
+
+    def change_rule(self, fname, setting, attr, value):
+        rs = self.ruleset
+        value = value.strip()
+        if not value:
+            return
+        n = rs.set_all(setting, attr, value) if fname is None else int(rs.set(fname, setting, attr, value))
+        if n:
+            self.status.config(text="%s %s -> %s in %d mode file(s) (not saved)" % (setting, attr, value, n))
+
+    def rule_menu(self, fname, setting, on):
+        rs = self.ruleset
+        files = rs.modes() if fname is None else [fname]
+        n = sum(rs.show_in_menu(f, setting, on) for f in files if setting in rs.settings(f))
+        self.status.config(text="%s %s the game menu in %d mode file(s) (not saved)" % (
+            setting, "added to" if on else "removed from", n))
+
+    def toggle_boot(self):
+        try:
+            fe_tweaks.set_skip_boot_screens(self.game_root(), self.boot_var.get())
+            self.status.config(text=("Start-up goes straight to Press Start." if self.boot_var.get()
+                                     else "Legal / logo / ESRB screens restored.") + " (applied now)")
+        except Exception as ex:
+            messagebox.showerror("Skip screens", str(ex))
+            self.boot_var.set(not self.boot_var.get())
+
+    def toggle_autosave(self):
+        try:
+            fe_tweaks.set_skip_autosave_notice(self.game_root(), self.autosave_var.get())
+            self.status.config(text=("Autosave notice will be answered automatically." if self.autosave_var.get()
+                                     else "Autosave notice restored.") + " (applied now)")
+        except Exception as ex:
+            messagebox.showerror("Autosave notice", str(ex))
+            self.autosave_var.set(not self.autosave_var.get())
+
+    def toggle_intro(self):
+        fmv = os.path.join(self.game_root(), self.INTRO)
+        if self.intro_var.get():
+            for p in glob.glob(os.path.join(fmv, "EASbrand*.vp6")):
+                os.replace(p, p + ".disabled")
+            self.status.config(text="Intro video disabled (files renamed to .disabled). If the game hangs at start, untick this.")
+        else:
+            for p in glob.glob(os.path.join(fmv, "EASbrand*.vp6.disabled")):
+                os.replace(p, p[: -len(".disabled")])
+            self.status.config(text="Intro video restored.")
+
+    GFX_SHOW = ["\u2605 Interesting picks", "Everything (all categories)"] + ["  " + c for c in attrib_categories.CATEGORIES]
+
+    def build_advanced(self, tab):
+        self.nb.add(tab, text="Graphics & Models")
+        top = ttk.Frame(tab)
+        top.pack(fill="x")
+        ttk.Label(top, text="Show:").pack(side="left")
+        self.adv_view = ttk.Combobox(top, state="readonly", width=36, values=self.GFX_SHOW, height=20)
+        self.adv_view.current(0)
+        self.adv_view.pack(side="left", padx=6)
+        self.adv_view.bind("<<ComboboxSelected>>", lambda e: self.adv_fill())
+        ttk.Label(tab, text="How the game looks (ATTRIBDB): models, uniforms, courts, crowd, HUD, lighting, colours - "
+                  "plus the fire meter. Lists are comma separated; unnamed fields show as #hash. "
+                  "Player bodies/jerseys/shoes are easier in the Players tab.", foreground="#888").pack(anchor="w", pady=4)
+        body = ttk.Frame(tab)
+        body.pack(fill="both", expand=True)
+        left = ttk.Frame(body)
+        left.pack(side="left", fill="y")
+        self.adv_search = tk.StringVar()
+        self.adv_search.trace_add("write", lambda *a: self.adv_fill())
+        ttk.Entry(left, textvariable=self.adv_search).pack(fill="x")
+        self.adv_list = tk.Listbox(left, width=46, exportselection=False)
+        self.adv_list.pack(fill="y", expand=True)
+        self.adv_list.bind("<<ListboxSelect>>", lambda e: self.adv_show())
+        holder = ttk.Frame(body)
+        holder.pack(side="left", fill="both", expand=True, padx=10)
+        canvas = tk.Canvas(holder, highlightthickness=0)
+        sb = ttk.Scrollbar(holder, orient="vertical", command=canvas.yview)
+        self.adv_frame = ttk.Frame(canvas)
+        self.adv_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=self.adv_frame, anchor="nw")
+        canvas.configure(yscrollcommand=sb.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+
+    def fill_advanced(self):
+        m = self.model
+        by_class = attrib_edit.numeric_classes(m)
+        self.adv_entries = []  # (entry name, class name, vlt offset, category)
+        self.adv_lookup = {}
+        for ck, colls in by_class.items():
+            cn = m.v.n(ck)
+            for name, off in colls:
+                self.adv_entries.append((name, cn, off, attrib_categories.category(cn, name)))
+                self.adv_lookup[(cn, name)] = off
+        self.adv_entries.sort(key=lambda x: (x[3], x[0].lower()))
+        # stock values, for comparison in the picks view
+        import types
+        backup = m.ast_path + ".original"
+        if os.path.exists(backup):
+            from ast_repack import Archive
+            a = Archive(backup)
+            blobs = {e["name"]: attribdb_io.read_entry(a, e) for e in a.entries}
+            self.adv_stock = types.SimpleNamespace(data=blobs["ATTRIBDB_BIN"], vdata=blobs["ATTRIBDB_VLT"])
+        else:
+            self.adv_stock = types.SimpleNamespace(data=bytes(m.data), vdata=bytes(m.vdata))
+        self.adv_fill()
+
+    def adv_mode(self):
+        i = max(self.adv_view.current(), 0)
+        if i == 0:
+            return "picks", None
+        return "browse", (None if i == 1 else attrib_categories.CATEGORIES[i - 2])
+
+    def adv_fill(self):
+        if not self.model or not hasattr(self, "adv_entries"):
+            return
+        q = self.adv_search.get().lower()
+        mode, cat = self.adv_mode()
+        if mode == "picks":
+            groups = list(dict.fromkeys(g for g, *_ in attrib_categories.PICKS))
+            self.adv_shown = [(g, None) for g in groups if q in g.lower()]
+        else:
+            self.adv_shown = [("%s  [%s]" % (n, cn), off) for n, cn, off, c in self.adv_entries
+                              if (cat is None or c == cat) and q in ("%s %s" % (n, cn)).lower()]
+        self.adv_list.delete(0, "end")
+        for label, _o in self.adv_shown:
+            self.adv_list.insert("end", label)
+        for w in self.adv_frame.winfo_children():
+            w.destroy()
+
+    def _adv_row(self, r, label, val, note="", stock=None):
+        ttk.Label(self.adv_frame, text=label).grid(row=r, column=0, sticky="w", padx=(0, 8))
+        var = tk.StringVar(value=val.read(self.model))
+        e = ttk.Entry(self.adv_frame, textvariable=var, width=max(12, min(60, len(var.get()) + 4)))
+        e.grid(row=r, column=1, sticky="w", pady=1)
+        col = 2
+        if stock is not None:
+            ttk.Label(self.adv_frame, text=stock, foreground="#888").grid(row=r, column=col, sticky="w", padx=6)
+            col += 1
+        ttk.Label(self.adv_frame, text=note, foreground="#555").grid(row=r, column=col, sticky="w", padx=6)
+        for ev in ("<Return>", "<FocusOut>"):
+            e.bind(ev, lambda _e, val=val, var=var: self.adv_change(val, var))
+
+    def adv_show(self):
+        for w in self.adv_frame.winfo_children():
+            w.destroy()
+        s = self.adv_list.curselection()
+        if not s:
+            return
+        label, off = self.adv_shown[s[0]]
+        mode, _cat = self.adv_mode()
+        ttk.Label(self.adv_frame, text=label, font=("Segoe UI", 11, "bold")).grid(row=0, column=0, columnspan=4, sticky="w")
+        r = 1
+        if mode == "picks":
+            for c, h in enumerate(["Setting", "Value", "Stock", "What it does"]):
+                ttk.Label(self.adv_frame, text=h, font=("Segoe UI", 9, "bold")).grid(row=r, column=c, sticky="w", padx=4)
+            r += 1
+            for g, lab, cn, en, field, note in attrib_categories.PICKS:
+                if g != label:
+                    continue
+                eoff = self.adv_lookup.get((cn, en))
+                vals = [v for v in attrib_edit.values(self.model, eoff) if v.label == field] if eoff is not None else []
+                if not vals:
+                    continue
+                self._adv_row(r, lab, vals[0], note, stock=vals[0].read(self.adv_stock))
+                r += 1
+            return
+        vals = attrib_edit.values(self.model, off)
+        parent = struct.unpack_from(">I", self.model.v.vlt, off + 8)[0]
+        if parent:
+            ttk.Label(self.adv_frame, text="inherits from " + self.model.v.n(parent), foreground="#888").grid(
+                row=r, column=0, columnspan=3, sticky="w")
+            r += 1
+        if not vals:
+            ttk.Label(self.adv_frame, text="No editable numbers here (only references/text, or everything is inherited).",
+                      foreground="#888").grid(row=r, column=0, columnspan=3, sticky="w")
+        for val in vals:
+            kind = val.kind + (" list" if len(val.offsets) > 1 and val.kind not in attrib_edit.VECTORS else "")
+            self._adv_row(r, val.label, val, kind)
+            r += 1
+
+    def adv_change(self, val, var):
+        old = val.read(self.model)
+        if var.get().strip() == old:
+            return
+        try:
+            val.write(self.model, var.get())
+            self.status.config(text="%s: %s -> %s (not saved)" % (val.label, old, val.read(self.model)))
+        except ValueError as ex:
+            messagebox.showerror("Invalid value", str(ex))
+        var.set(val.read(self.model))
+
+    QUICK_VIEWS = ["\u2605 Interesting picks", "Move choices (which dunk / layup / shot plays)", "Dunk speed & height",
+                   "Main tuning values"]
+    SHOW = QUICK_VIEWS + ["Everything (all categories)"] + ["  " + c for c in ant_categories.CATEGORIES]
+
+    def dk_mode(self):
+        """(mode, category): mode 0-2 = quick views, 3 = asset browser filtered by category (None = all)."""
+        i = max(self.dk_view.current(), 0)
+        if i == 0:
+            return 4, None
+        if i < 4:
+            return i - 1, None
+        return 3, (None if i == 4 else ant_categories.CATEGORIES[i - 5])
+
+    def build_dunks(self, tab):
+        self.nb.add(tab, text="Gameplay & Animation")
+        self.ant = None
+        top = ttk.Frame(tab)
+        top.pack(fill="x")
+        ttk.Label(top, text="Show:").pack(side="left")
+        self.dk_view = ttk.Combobox(top, state="readonly", width=40, values=self.SHOW, height=30)
+        self.dk_view.pack(side="left", padx=6)
+        self.dk_view.bind("<<ComboboxSelected>>", lambda e: self.dk_fill())
+        ttk.Label(top, text="   All dunks:  speed").pack(side="left")
+        self.dk_all_speed = tk.StringVar(value="0.5")
+        ttk.Entry(top, textvariable=self.dk_all_speed, width=6).pack(side="left")
+        ttk.Button(top, text="Set", command=lambda: self.dk_all("speed")).pack(side="left", padx=(2, 10))
+        ttk.Label(top, text="height x").pack(side="left")
+        self.dk_all_height = tk.StringVar(value="1.0")
+        ttk.Entry(top, textvariable=self.dk_all_height, width=6).pack(side="left")
+        ttk.Button(top, text="Set", command=lambda: self.dk_all("height")).pack(side="left", padx=2)
+        ttk.Label(tab, text="Stock dunk speed is 0.5 (lower = floatier hang time). Height x1.0 = stock arc; "
+                  "bigger = higher (experimental). Changes are saved with the main Save button.",
+                  foreground="#888").pack(anchor="w", pady=4)
+        body = ttk.Frame(tab)
+        body.pack(fill="both", expand=True)
+        left = ttk.Frame(body)
+        left.pack(side="left", fill="y")
+        self.dk_search = tk.StringVar()
+        self.dk_search.trace_add("write", lambda *a: self.dk_fill(keep=True))
+        ttk.Entry(left, textvariable=self.dk_search).pack(fill="x")
+        self.dk_list = tk.Listbox(left, width=46, exportselection=False)
+        self.dk_list.pack(fill="y", expand=True)
+        self.dk_list.bind("<<ListboxSelect>>", lambda e: self.dk_show())
+        holder = ttk.Frame(body)
+        holder.pack(side="left", fill="both", expand=True, padx=10)
+        canvas = tk.Canvas(holder, highlightthickness=0)
+        sb = ttk.Scrollbar(holder, orient="vertical", command=canvas.yview)
+        self.dk_frame = ttk.Frame(canvas)
+        self.dk_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=self.dk_frame, anchor="nw")
+        canvas.configure(yscrollcommand=sb.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+
+    def fill_dunks(self):
+        try:
+            self.ant = ant_edit.AntFile(self.game_root())
+        except Exception as ex:
+            self.ant = None
+            self.status.config(text="Gameplay & Animation tab unavailable: %s" % ex)
+            return
+        if self.dk_view.current() < 0:
+            self.dk_view.current(0)  # Interesting picks
+        self.dk_fill()
+
+    def dk_items(self):
+        a, (v, cat) = self.ant, self.dk_mode()
+        if v == 4:
+            groups = []
+            for g, *_ in interesting.PICKS:
+                if g not in groups:
+                    groups.append(g)
+            return [(g, g) for g in groups]
+        if v == 0:
+            return [(c, c) for c in a.choosers if a.choosers[c]]
+        if v == 1:
+            return [(c, c) for c in a.clip_names()]
+        if v == 3:
+            if not hasattr(self, "_all_assets"):
+                self._all_assets = [(t, nm, off, n, ant_categories.category(t, nm)) for t, nm, off, n in a.all_assets()]
+            return [("%s  [%s]  (%d)" % (name, typ, n), off) for typ, name, off, n, c in self._all_assets
+                    if cat is None or c == cat]
+        return [(k, k) for k in a.tuning]
+
+    def dk_fill(self, keep=False):
+        if not self.ant:
+            return
+        q = self.dk_search.get().lower()
+        self.dk_shown = [(label, key) for label, key in self.dk_items() if q in label.lower()]
+        self.dk_list.delete(0, "end")
+        for label, _k in self.dk_shown:
+            self.dk_list.insert("end", label)
+        if not keep:
+            for w in self.dk_frame.winfo_children():
+                w.destroy()
+
+    def dk_row(self, r, label, value, commit, width=10, values=None, note=""):
+        ttk.Label(self.dk_frame, text=label).grid(row=r, column=0, sticky="w", padx=(0, 8))
+        var = tk.StringVar(value=value)
+        if values is not None:
+            w = ttk.Combobox(self.dk_frame, textvariable=var, values=values, width=40)
+            w.bind("<<ComboboxSelected>>", lambda e: commit(var))
+        else:
+            w = ttk.Entry(self.dk_frame, textvariable=var, width=width)
+        w.grid(row=r, column=1, sticky="w", pady=1)
+        for ev in ("<Return>", "<FocusOut>"):
+            w.bind(ev, lambda e: commit(var))
+        if note:
+            ttk.Label(self.dk_frame, text=note, foreground="#888").grid(row=r, column=2, sticky="w", padx=6)
+        return var
+
+    def dk_show(self):
+        for w in self.dk_frame.winfo_children():
+            w.destroy()
+        s = self.dk_list.curselection()
+        if not s or not self.ant:
+            return
+        a, key = self.ant, self.dk_shown[s[0]][1]
+        v = self.dk_mode()[0]
+        ttk.Label(self.dk_frame, text=key, font=("Segoe UI", 11, "bold")).grid(row=0, column=0, columnspan=3, sticky="w")
+        r = 1
+        if v == 4:
+            a._load_clips()  # also loads the stock copy
+            for c, h in enumerate(["Setting", "Value", "Stock", "What it does"]):
+                ttk.Label(self.dk_frame, text=h, font=("Segoe UI", 9, "bold")).grid(row=r, column=c, sticky="w", padx=4)
+            r += 1
+            for g, label, off, kind, note in interesting.PICKS:
+                if g != key:
+                    continue
+                ttk.Label(self.dk_frame, text=label).grid(row=r, column=0, sticky="w", padx=4)
+                var = tk.StringVar(value=a.value(kind, off))
+                e = ttk.Entry(self.dk_frame, textvariable=var, width=10)
+                e.grid(row=r, column=1, sticky="w", padx=4, pady=1)
+                for ev in ("<Return>", "<FocusOut>"):
+                    e.bind(ev, lambda _e, kind=kind, off=off, var=var: self.dk_set(lambda: a.set_value(kind, off, var.get()), "value"))
+                stock = struct.unpack_from(ant_edit.KINDS[kind], a.stock, off)[0]
+                ttk.Label(self.dk_frame, text=("%g" % stock), foreground="#888").grid(row=r, column=2, sticky="w", padx=4)
+                ttk.Label(self.dk_frame, text=note, foreground="#555").grid(row=r, column=3, sticky="w", padx=4)
+                r += 1
+        elif v == 0:
+            users = [p for p, cs in a.packages.items() if key in cs]
+            ttk.Label(self.dk_frame, text="Used by: " + ", ".join(users), foreground="#555", wraplength=700,
+                      justify="left").grid(row=r, column=0, columnspan=3, sticky="w", pady=(0, 6))
+            r += 1
+            ttk.Label(self.dk_frame, text="Weight (0 = never)", font=("Segoe UI", 9, "bold")).grid(row=r, column=0, sticky="w")
+            ttk.Label(self.dk_frame, text="Dunk", font=("Segoe UI", 9, "bold")).grid(row=r, column=1, sticky="w")
+            r += 1
+            for e in a.choosers[key]:
+                wv = tk.StringVar(value="%g" % a.weight(e))
+                we = ttk.Entry(self.dk_frame, textvariable=wv, width=8)
+                we.grid(row=r, column=0, sticky="w", pady=1)
+                for ev in ("<Return>", "<FocusOut>"):
+                    we.bind(ev, lambda _e, e=e, wv=wv: self.dk_set(lambda: a.set_weight(e, wv.get()), "weight"))
+                if a.can_swap(e):
+                    cv = tk.StringVar(value=a.clip(e))
+                    cb = ttk.Combobox(self.dk_frame, textvariable=cv, values=a.dunk_clips, width=44, state="readonly")
+                    cb.grid(row=r, column=1, sticky="w")
+                    cb.bind("<<ComboboxSelected>>", lambda _e, e=e, cv=cv: self.dk_set(lambda: a.set_clip(e, cv.get()), "dunk"))
+                    if a.clip(e) != e.stock_clip:
+                        ttk.Label(self.dk_frame, text="was " + e.stock_clip, foreground="#888").grid(row=r, column=2, sticky="w", padx=6)
+                else:
+                    ttk.Label(self.dk_frame, text="%s  (%s)" % (a.clip(e), e.kind.replace("Asset", "")),
+                              foreground="#555").grid(row=r, column=1, sticky="w")
+                r += 1
+        elif v == 1:
+            sp = a.speed(key)
+            if sp is not None:
+                self.dk_row(r, "Playback speed", "%g" % sp,
+                            lambda var: self.dk_set(lambda: a.set_speed(key, var.get()), "speed"), note="stock 0.5")
+                r += 1
+            h = a.height(key)
+            if h is not None:
+                self.dk_row(r, "Height x", "%g" % round(h, 3),
+                            lambda var: self.dk_set(lambda: a.set_height(key, var.get()), "height"), note="1.0 = stock arc (experimental)")
+                r += 1
+            for field, off in sorted(a.clip_scalars(key).items()):
+                self.dk_row(r, field, a.value("f32", off),
+                            lambda var, off=off: self.dk_set(lambda: a.set_value("f32", off, var.get()), "value"))
+                r += 1
+        elif v == 3:
+            label = self.dk_shown[s[0]][0]
+            self.dk_frame.grid_slaves(row=0, column=0)[0].config(text=label)
+            fv = getattr(self, "dk_field_filter", None)
+            like = fv.get() if fv else ""
+            ttk.Label(self.dk_frame, text="Field filter:").grid(row=r, column=0, sticky="w")
+            self.dk_field_filter = tk.StringVar(value=like)
+            fe = ttk.Entry(self.dk_frame, textvariable=self.dk_field_filter, width=24)
+            fe.grid(row=r, column=1, sticky="w")
+            fe.bind("<Return>", lambda e: self.dk_show())
+            r += 1
+            total, rows = a.all_fields(key, 400, like)
+            if total > len(rows):
+                ttk.Label(self.dk_frame, text="showing %d of %d values - type in the field filter and press Enter"
+                          % (len(rows), total), foreground="#a50").grid(row=r, column=0, columnspan=3, sticky="w")
+                r += 1
+            for field, kind, off in rows:
+                self.dk_row(r, field, a.value(kind, off),
+                            lambda var, kind=kind, off=off: self.dk_set(lambda: a.set_value(kind, off, var.get()), "value"),
+                            note="%s  @0x%x" % (kind, off))
+                r += 1
+        else:
+            for field, kind, off in a.tuning[key]:
+                self.dk_row(r, field, a.value(kind, off),
+                            lambda var, kind=kind, off=off: self.dk_set(lambda: a.set_value(kind, off, var.get()), "value"),
+                            note=kind)
+                r += 1
+
+    def dk_set(self, fn, what):
+        try:
+            fn()
+            self.status.config(text="Gameplay & Animation: %s changed (not saved)" % what)
+        except (ValueError, KeyError) as ex:
+            messagebox.showerror("Invalid value", str(ex))
+        self.dk_show()
+
+    def dk_all(self, what):
+        if not self.ant:
+            return
+        a = self.ant
+        try:
+            val = float((self.dk_all_speed if what == "speed" else self.dk_all_height).get())
+        except ValueError:
+            messagebox.showerror("Invalid value", "Enter a number")
+            return
+        n = 0
+        for c in a.clip_names():
+            if not c.startswith("dunk_"):
+                continue
+            if what == "speed" and a.speed(c) is not None:
+                a.set_speed(c, val)
+                n += 1
+            elif what == "height" and a.height(c) is not None:
+                a.set_height(c, val)
+                n += 1
+        self.status.config(text="%s set to %g on %d dunk animations (not saved)" % (what, val, n))
+        self.dk_show()
+
+    def build_teams(self, tab):
+        self.tlistbox = tk.Listbox(tab, width=32, exportselection=False)
+        self.tlistbox.pack(side="left", fill="y")
+        self.tlistbox.bind("<<ListboxSelect>>", lambda e: self.show_team())
+        right = ttk.Frame(tab, padding=(10, 0))
+        right.pack(side="left", fill="both", expand=True)
+        self.team_title = ttk.Label(right, text="", font=("Segoe UI", 12, "bold"))
+        self.team_title.pack(anchor="w")
+        self.team_grid = FieldGrid(right, TEAM_FIELDS, columns=1, widths={"City": 26, "Name": 26})
+        self.team_grid.pack(anchor="w", pady=6)
+        self.team_grid.on_change = self.change_team
+        self.team_players = ttk.Label(right, text="", foreground="#555", wraplength=700, justify="left")
+        self.team_players.pack(anchor="w", pady=8)
+
+    def team_sel(self):
+        s = self.tlistbox.curselection()
+        return self.roster.team_rows[self.tlistbox.get(s[0])] if s else None
+
+    def show_team(self):
+        row = self.team_sel()
+        if row is None:
+            return
+        tm = self.roster.tm
+        vals = {f: tm.get(row, f) for f in TEAM_FIELDS}
+        for c in ("PrimaryColour", "SecondaryColour"):
+            vals[c] = "0x%06X" % vals[c]
+        self.team_title.config(text=self.tlistbox.get(self.tlistbox.curselection()[0]))
+        self.team_grid.load(vals)
+        tid = tm.get(row, "ID")
+        names = [l.split("  [")[0] for l, r in self.roster.rows.items() if self.roster.p.get(r, "TeamId") == tid]
+        self.team_players.config(text="Players: " + ", ".join(sorted(names)))
+
+    def change_team(self, field, val):
+        row = self.team_sel()
+        if row is None:
+            return
+        tm = self.roster.tm
+        try:
+            cur = tm.get(row, field)
+            if field in ("PrimaryColour", "SecondaryColour") and int(str(val), 0) == cur:
+                return
+            if str(cur) == str(val):
+                return
+            tm.set(row, field, val)
+            self.status.config(text="team %s -> %s (not saved)" % (field, val))
+        except ValueError as ex:
+            messagebox.showerror("Invalid value", str(ex))
+        self.show_team()
+
+    # ------------------------------------------------------------- textures
+    def open_textures(self):
+        if not self.model:
+            messagebox.showinfo("Textures", "Pick the base game or a mod first.")
+            return
+        try:
+            import texture_browser
+        except ImportError as ex:
+            messagebox.showerror("Textures", "The texture browser needs Pillow (run with the .venv Python).\n%s" % ex)
+            return
+        texture_browser.Browser(self, self.model.ast_path[: -len(REL)])
+
+    # ---------------------------------------------------------------- common
+    def dirty(self):
+        return bool((self.model and self.model.dirty()) or (self.roster and self.roster.dirty())
+                    or (getattr(self, "ruleset", None) and self.ruleset.dirty())
+                    or (getattr(self, "ant", None) and self.ant.dirty()))
+
+    def load(self):
+        if self.dirty() and not messagebox.askyesno("Unsaved", "Discard unsaved changes?"):
+            return
+        name, path = self.tlist[self.target.current()]
+        root = path[: -len(REL)]
+        self.status.config(text="Loading %s ..." % name)
+        self.update()
+        self.model = Model(path)
+        self.roster = Roster(root)
+        for f, cb in self.boxes.items():
+            cb["values"] = self.model.choices[f]
+        for f in PACKAGES:
+            self.ratings.widgets[f]["values"] = self.roster.packages[f]
+        self.details.widgets["TeamId"]["values"] = [self.roster.teams[k] for k in sorted(self.roster.teams)]
+        models = sorted(self.model.players)
+        self.details.widgets["AttribKey"]["values"] = models
+        self.details.widgets["ReflectionKey"]["values"] = sorted(
+            self.model.v.n(k) for k in self._reflections())
+        self.fill_players()
+        self.tlistbox.delete(0, "end")
+        for label in sorted(self.roster.team_rows, key=lambda l: int(l.split()[0])):
+            self.tlistbox.insert("end", label)
+        self.fill_saves()
+        self.fill_rules()
+        self.fill_advanced()
+        self.fill_dunks()
+        self.slots_lbl.config(text="%d free slots" % len(self.roster.free_slots()))
+        self.status.config(text="%s: %d players, %d teams, %d models" % (
+            name, len(self.roster.rows), len(self.roster.team_rows), len(self.model.players)))
+
+    def _reflections(self):
+        out = []
+        for _k, t, _s, off in self.model.v.exports:
+            if t == T_COLL:
+                key, ck = struct.unpack_from(">II", self.model.v.vlt, off)
+                if ck == PLAYER_CLASS and self.model.v.n(key).endswith("_r"):
+                    out.append(key)
+        return out
+
+    def save(self):
+        if not self.dirty():
+            self.status.config(text="Nothing to save.")
+            return
+        try:
+            if self.model.dirty():
+                self.model.save()
+            if self.roster.dirty():
+                self.roster.save()
+            if self.ruleset and self.ruleset.dirty():
+                self.ruleset.save()
+            if self.ant and self.ant.dirty():
+                self.ant.save()
+        except Exception as ex:
+            messagebox.showerror("Save failed", str(ex))
+            return
+        self.status.config(text="Saved. Restart the game (or reload the mod) to see it.")
+
+    def restore(self):
+        if not self.model:
+            return
+        if not messagebox.askyesno("Restore", "Put the original ATTRIBDB, bounce.db, rules and dunk/animation file back for this game/mod?\n"
+                                   "(Textures are restored from the Textures window.)"):
+            return
+        b = self.model.ast_path + ".original"
+        if os.path.exists(b):
+            shutil.copy2(b, self.model.ast_path)
+        self.roster.restore()
+        if self.ruleset:
+            self.ruleset.restore()
+        if getattr(self, "ant", None):
+            self.ant.restore()
+        self.model = self.roster = self.ruleset = self.ant = None
+        self.load()
+
+    def quit_app(self):
+        if self.dirty() and not messagebox.askyesno("Unsaved", "Quit without saving?"):
+            return
+        self.destroy()
+
+
+if __name__ == "__main__":
+    App().mainloop()

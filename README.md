@@ -1,0 +1,70 @@
+# NBA JAM: On Fire Edition — modding tools
+
+A Windows editor and a set of Python tools for **NBA JAM: On Fire Edition** (Xbox 360 / XBLA, 2011),
+running through **[OpenJam](https://github.com/GTTeancum/OpenJam)**, the native PC port.
+
+It reads and writes the game's own files in place, so everything here also applies to johnz1's
+PS3 mods once OpenJam has installed them.
+
+> **No game content is included.** You need your own copy of the game, unpacked by OpenJam.
+> Everything that describes the game (asset lists, value indexes) is generated from your copy by
+> `setup.bat`.
+
+See **[LEARNINGS.md](LEARNINGS.md)** for everything that was worked out along the way: file formats,
+checksums, what worked in game, what crashed, and what is still unknown.
+
+## What the editor does
+
+Pick the base game or any installed mod at the top. Every save keeps a `.original` backup next to the
+file it changes, and **Restore originals** puts them back.
+
+| Tab | File it edits | What you can change |
+|---|---|---|
+| **Players** | `ATTRIBDB`, `bounce.db` | Body / jersey / head / shoes meshes and head scale; uniform, face, body and shoe **textures** per player (home and away); all ratings; dunk, shot and running packages; name, team, height (keeps in-game size in step), weight, number, hot spot and every other roster field; duplicate a player into one of 31 empty roster slots |
+| **Teams** | `bounce.db` | City, name, abbreviation, colours, division and the rest |
+| **Save game** | your `PROGRESS` save | Jam Store credits, XP, stats; unlock all players, all bonus teams, all store items; complete all challenges (unlocks the 20 "privileges" such as Big Head and Unlimited Turbo, and the boss battles) |
+| **Rules** | `data/common/gamemode/*.xml` | Defaults and menu options for 35 match settings across 172 modes; show hidden settings in the in-game menu; skip the EA intro video; skip the legal / logo / ESRB screens |
+| **Graphics & Models** | `ATTRIBDB` | ★ picks (lighting, screen effects, fire meter, team colours), 13 categories, every number in the file |
+| **Gameplay & Animation** | `anim/bounce.cba` (ANT) | ★ picks (size, speed, turbo, reach, dunk range, shot chance, bounciness, power-ups, bosses); which dunk / layup / shot each package plays; dunk playback speed and height; 20 categories over 382,000 values |
+| **Textures…** (button) | `*.ast` archives | View, export to PNG, replace from PNG/JPG, or copy one texture over another |
+
+## Setup
+
+1. Install **Python 3.11+** for Windows (with Tk, which the standard installer includes).
+2. Install OpenJam and let its Mod Manager unpack your game.
+3. Clone OpenJam's repository somewhere (the editor reuses its archive, texture and menu-script code):
+   `git clone https://github.com/GTTeancum/OpenJam`
+4. Run **`setup.bat`**. The first time, it creates `config.json` and opens it: set
+   - `game_root`: the OpenJam game folder (the one with `nbajam_ofe.exe` and `data\`)
+   - `openjam_tools`: the `tools` folder of your OpenJam clone
+
+   Run `setup.bat` again. It creates a Python environment, installs Pillow, and builds the indexes
+   in `ant\out\` from your game (a minute or two).
+5. Run **`Editor.bat`**.
+
+Close the game before saving. OpenJam reads these files at start-up, so restart it to see changes.
+
+## Command-line tools
+
+| Script | Purpose |
+|---|---|
+| `editor/dump.py` | Dump ATTRIBDB to readable text |
+| `editor/attribdb_io.py` | Unpack / repack `attribdb_big.ast` (RefPack) |
+| `editor/edit.py` | Change player-model fields from the command line |
+| `editor/textures.py` | List / export / replace textures in an `.ast` |
+| `editor/tdb.py`, `editor/savefile.py` | Read and write `bounce.db` and save files (EA TDB) |
+| `editor/apt_dump.py` | Disassemble menu scripts with constant pools resolved |
+| `ant/scripts/report.py`, `validate.py` | Parse and validate the ANT gameplay/animation file |
+| `ant/scripts/all_720.py` | The "every dunk is a 720" demo (`apply` / `restore`) |
+| `tools/xiso.py` | List and extract files from an Xbox 360 disc image (the 2010 NBA JAM) |
+| `tools/unpack_ast.py` | Unpack any `.ast` archive (zlib or RefPack) |
+
+## Credits
+
+- **johnz1**: the NBA JAM: On Fire Edition modding guide, the mods, and years of mapping this game.
+- **OpenJam** (GTTeancum): the PC port this works with; its `tools/` code is used directly.
+- **NFSTools / LeoCodes21** (VaultLib, Attribulator) and the **Burnout wiki**: AttribSys documentation.
+- **Falkrian**: the first ATTRIBDB editor.
+- Built with Claude Code.
+
+Not affiliated with or endorsed by EA, the NBA, or Microsoft.

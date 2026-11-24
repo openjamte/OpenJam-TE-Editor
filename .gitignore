@@ -1,0 +1,7 @@
+config.json
+.venv/
+__pycache__/
+*.pyc
+ant/out/*
+!ant/out/.gitkeep
+save_backups/
