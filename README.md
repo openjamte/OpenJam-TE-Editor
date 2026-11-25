@@ -7,8 +7,8 @@ It reads and writes the game's own files in place, so everything here also appli
 PS3 mods once OpenJam has installed them.
 
 > **No game content is included.** You need your own copy of the game, unpacked by OpenJam.
-> Everything that describes the game (asset lists, value indexes) is generated from your copy by
-> `setup.bat`.
+> Everything that describes the game (asset lists, value indexes) is generated from your copy the
+> first time the editor runs.
 
 See **[LEARNINGS.md](LEARNINGS.md)** for everything that was worked out along the way: file formats,
 checksums, what worked in game, what crashed, and what is still unknown.
@@ -30,17 +30,25 @@ file it changes, and **Restore originals** puts them back.
 
 ## Setup
 
-1. Install **Python 3.11+** for Windows (with Tk, which the standard installer includes).
-2. Install OpenJam and let its Mod Manager unpack your game.
-3. Clone OpenJam's repository somewhere (the editor reuses its archive, texture and menu-script code):
-   `git clone https://github.com/GTTeancum/OpenJam`
-4. Run **`setup.bat`**. The first time, it creates `config.json` and opens it: set
-   - `game_root`: the OpenJam game folder (the one with `nbajam_ofe.exe` and `data\`)
-   - `openjam_tools`: the `tools` folder of your OpenJam clone
+**The easy way: `NBAJamEditor.exe`** (no Python needed)
 
-   Run `setup.bat` again. It creates a Python environment, installs Pillow, and builds the indexes
-   in `ant\out\` from your game (a minute or two).
-5. Run **`Editor.bat`**.
+1. Install OpenJam and let its Mod Manager unpack your game.
+2. Run `NBAJamEditor.exe`. It looks for the OpenJam game folder in the usual places and asks with
+   a folder picker if it can't find it.
+3. The first run reads the game's animation file to build the Gameplay & Animation indexes
+   (under a minute). Settings, indexes and `editor.log` go in `%APPDATA%\NBAJamOFETools`.
+
+Windows SmartScreen may warn about an unknown publisher, because the exe isn't code-signed:
+choose **More info → Run anyway**.
+
+**From source**
+
+1. Install **Python 3.11+** for Windows (the standard installer includes Tk).
+2. Run **`setup.bat`** (creates `.venv` and installs Pillow), then **`Editor.bat`**.
+   To point it at a specific game folder, copy `config.example.json` to `config.json` and edit it,
+   or set the `NBAJAM_GAME` environment variable.
+3. **`build_exe.bat`** builds `dist\NBAJamEditor.exe` with PyInstaller.
+   `NBAJamEditor.exe --selftest out.txt` opens everything read-only and reports what worked.
 
 Close the game before saving. OpenJam reads these files at start-up, so restart it to see changes.
 
@@ -52,6 +60,7 @@ Close the game before saving. OpenJam reads these files at start-up, so restart 
 | `editor/attribdb_io.py` | Unpack / repack `attribdb_big.ast` (RefPack) |
 | `editor/edit.py` | Change player-model fields from the command line |
 | `editor/textures.py` | List / export / replace textures in an `.ast` |
+| `editor/bgfa.py`, `editor/xpr2.py`, `editor/aptfile.py` | Archive, texture and menu-script formats (libraries) |
 | `editor/tdb.py`, `editor/savefile.py` | Read and write `bounce.db` and save files (EA TDB) |
 | `editor/apt_dump.py` | Disassemble menu scripts with constant pools resolved |
 | `ant/scripts/report.py`, `validate.py` | Parse and validate the ANT gameplay/animation file |
@@ -62,9 +71,12 @@ Close the game before saving. OpenJam reads these files at start-up, so restart 
 ## Credits
 
 - **johnz1**: the NBA JAM: On Fire Edition modding guide, the mods, and years of mapping this game.
-- **OpenJam** (GTTeancum): the PC port this works with; its `tools/` code is used directly.
+- **OpenJam** (GTTeancum): the PC port this works with. Its `tools/` were the reference for the
+  archive, texture and menu-script formats; this repo has its own implementations, checked to
+  give byte-identical results.
 - **NFSTools / LeoCodes21** (VaultLib, Attribulator) and the **Burnout wiki**: AttribSys documentation.
 - **Falkrian**: the first ATTRIBDB editor.
+- **aluigi** (`nbajamfire.bms`) and **libapt** (feliwir): the archive and Apt layouts.
 - Built with Claude Code.
 
 Not affiliated with or endorsed by EA, the NBA, or Microsoft.

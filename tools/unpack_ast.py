@@ -2,9 +2,9 @@
 import os, sys
 import os as _os  # noqa: E402
 sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), ".."))
-import paths  # noqa: E402,F401  (puts OpenJam's tools folder on sys.path)
+sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', 'editor'))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from ast_repack import Archive
+from bgfa import Archive
 import refpack
 a = Archive(sys.argv[1]); os.makedirs(sys.argv[2], exist_ok=True)
 for e in a.entries:

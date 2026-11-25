@@ -15,7 +15,10 @@ import re
 import shutil
 import struct
 
-ANT_OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ant", "out")
+import sys  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import paths  # noqa: E402
+ANT_OUT = paths.ANT_OUT
 REL = os.path.join("data", "xenon", "anim", "bounce.cba")
 REF_AFTER_WEIGHT = 0x4C
 KINDS = {"f32": ">f", "s32": ">i", "u32": ">I", "s16": ">h", "u16": ">H", "s8": ">b", "u8": ">B", "bool": ">B"}

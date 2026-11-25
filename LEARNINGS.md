@@ -22,12 +22,14 @@ Contents:
 ## 1. Archives and compression
 
 **`.ast` archives** are EA `BGFA` archives (`BGFA1.05`). The header is **little-endian**; the payloads
-are big-endian. Layout as in aluigi's `nbajamfire.bms`, implemented by OpenJam's `tools/ast_repack.py`.
+are big-endian. Layout as in aluigi's `nbajamfire.bms`; `editor/bgfa.py` reads and writes them.
 
-- Most entries are **zlib**. OpenJam's reader and writer handle those.
+- Most entries are **zlib** (a few raw deflate).
+- Stock archives end with **16 extra bytes** after the last entry. They're not an MD5 of the contents.
+  The writer leaves them off (as OpenJam's does) and the game loads archives without them.
 - `attribdb_big.ast` uses **EA RefPack** (QFS) instead: magic `10 FB`, then a 3-byte big-endian
   unpacked size, then the standard RefPack commands (2-, 3- and 4-byte copies, literal runs, end
-  marker). OpenJam's reader can't open these entries; `editor/refpack.py` decompresses and
+  marker). A plain zlib reader can't open these entries; `editor/refpack.py` decompresses and
   `editor/refpack_compress.py` compresses (greedy LZ77, output within ~2% of EA's size).
   `editor/attribdb_io.py` repacks while keeping RefPack.
 - The game **accepts recompressed archives**; no archive checksums were found.
@@ -162,7 +164,7 @@ then   ~CRC-32/MSB-first of the database, then further data (kept as is)
 ## 5. Textures
 
 - Xbox 360 archives store `XPR2` textures (DXT1/3/5). Stock ones are **tiled** and byte-swapped.
-- OpenJam's `build_xpr2` writes them **linear**, with the tiled bit (bit 31 of fetch-constant dword 0)
+- `editor/xpr2.py` untiles them (the Xenos 2D tiling) and writes replacements **linear**, with the tiled bit (bit 31 of fetch-constant dword 0)
   cleared, and the game draws those correctly. A reader must check that bit.
 - A texture's name inside the XPR2 header is what binds it to a material. Keep the name.
 - Replacements are resized to the original size and format.
@@ -178,11 +180,11 @@ turbo, points per shot type, on-fire thresholds, goaltending, make-it-take-it, m
 ## 7. Menus (Apt) and the boot flow
 
 Menus are EA **Apt** movies (`Apt Data:1:7:4` plus an `Apt constant file`), Flash-like, with SWF-style
-bytecode. OpenJam's `tools/apt.py` and `apt_movie.py` decode them.
+bytecode, numbered as libapt documents for SAGE-era EA games. `editor/aptfile.py` reads them.
 
 - **`PUSHCONST n` and `GETNAMEDMEMBER n` index the active `CONSTANTPOOL`**, a list of indices into the
-  constant file, not the constant file itself. OpenJam's disassembler doesn't resolve pools, so
-  names are wrong in large files. `editor/apt_dump.py` resolves them using the nearest pool.
+  constant file, not the constant file itself. Reading `n` straight from the constant file gives
+  wrong names in large files. `editor/apt_dump.py` resolves them using the nearest pool.
 - **Boot flow** (`fe/bounce/game.ast`): background loaded → `ChangeMainScreen(BOOTFLOW_LEGAL)` → logo →
   (ESRB) → title. Changing **one operand byte** at `0x6D6C` from `BOOTFLOW_LEGAL` to
   `BOOTFLOW_TITLE_SCREEN` goes straight to "Press Start" (**confirmed**). The title screen keeps input
@@ -191,8 +193,9 @@ bytecode. OpenJam's `tools/apt.py` and `apt_movie.py` decode them.
 - **Autosave notice** (`SL_AutoSaveAlwaysOn`): the program calls `TRCManager.HandleTRCDisplayPopup` in
   `framework.ast`. Pressing A on such a popup runs, in `commonpopup.ast`:
   `_global.Bounce_TRC.SetPopupOption({strPopupName, iButtonValue, iControllerId})`.
-  An auto-answer was written by **inserting** code at the top of the handler (`editor/apt_rewrite.py`
-  relocates every pointer and function length). **Both attempts crashed the game while the menus
+  An auto-answer was written by **inserting** code at the top of the handler (a rewriter built on
+  OpenJam's `tools/apt_movie.py` pointer map, relocating every pointer and function length; removed
+  from this repo since it never worked). **Both attempts crashed the game while the menus
   loaded** (`[FATAL] Call to invalid or unregistered function at guest address 0x00000000`):
   - once with `PUSHSTRING` / `OR` / `PUSHGLOBAL`, which no stock movie ever uses;
   - once with only common instructions, plus 6 new constants and a longer pool.

@@ -6,7 +6,10 @@ import json
 import os
 import re
 
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "out")
+import sys as _sys, os as _os  # noqa: E402
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', '..'))
+import paths  # noqa: E402
+OUT = paths.ANT_OUT
 clips = collections.defaultdict(lambda: {"fps": [], "vcurve": [], "hcurve": [], "scalars": {}})
 want_scalars = {"VerticalNormExtent", "AquireTargetDuration", "VerticalWarpCurveStart", "VerticalWarpCurveDuration",
                 "HorizontalWarpCurveStart", "HorizontalWarpCurveDuration"}

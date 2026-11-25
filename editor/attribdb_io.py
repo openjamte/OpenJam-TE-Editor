@@ -11,9 +11,8 @@ import sys
 
 import os as _os  # noqa: E402
 sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), ".."))
-import paths  # noqa: E402,F401  (puts OpenJam's tools folder on sys.path)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from ast_repack import Archive  # noqa: E402
+from bgfa import Archive  # noqa: E402
 import refpack  # noqa: E402
 import refpack_compress  # noqa: E402
 

@@ -14,9 +14,9 @@ import sys
 
 import os as _os  # noqa: E402
 sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), ".."))
-import paths  # noqa: E402,F401  (puts OpenJam's tools folder on sys.path)
-from ast_repack import Archive, build_xpr2  # noqa: E402
-from ast_textures import xpr2_layout, xpr2_to_dds  # noqa: E402
+sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+from bgfa import Archive  # noqa: E402
+import xpr2  # noqa: E402
 from PIL import Image  # noqa: E402
 
 FMT_NAME = {18: "DXT1", 19: "DXT3", 20: "DXT5"}
@@ -26,7 +26,7 @@ def info(blob):
     """(kind, width, height, format name) or None if this entry is not a texture we handle."""
     if blob[:4] == b"XPR2":
         try:
-            _n, _o, _s, desc = xpr2_layout(blob)
+            _n, _o, _s, desc = xpr2.layout(blob)
             w1, w2 = struct.unpack_from(">2I", blob, desc + 4)
         except struct.error:
             return None
@@ -47,21 +47,7 @@ def to_image(blob):
     if kind[0] == "dds":
         dds = blob
     else:
-        _n, off, size, desc = xpr2_layout(blob)
-        w0, w1 = struct.unpack_from(">2I", blob, desc)
-        if w0 >> 31:  # tiled: the stock layout
-            dds = xpr2_to_dds(blob)[0]
-        else:  # linear rows at the declared pitch, as build_xpr2 writes them
-            _k, w, h, fourcc = kind
-            unit = 8 if fourcc == "DXT1" else 16
-            row = max(1, (w + 3) // 4) * unit
-            pitch = (((w0 >> 22) & 0x1FF) * 32 // 4) * unit or row
-            src = blob[off:off + size]
-            if (w1 >> 6) & 3:
-                src = bytes(b for pair in zip(src[1::2], src[0::2]) for b in pair)
-            rows = max(1, (h + 3) // 4)
-            px = b"".join(src[y * pitch:y * pitch + row] for y in range(rows))
-            dds = encode_header(w, h, fourcc, len(px)) + px
+        dds = xpr2.to_dds(blob)
     return Image.open(io.BytesIO(dds)).convert("RGBA")
 
 
@@ -95,16 +81,9 @@ def replacement(blob, img):
     dds = encode_dds(img, fourcc)
     if kind == "dds":
         return dds
-    name, _off, _size, desc = xpr2_layout(blob)
+    name, _off, _size, desc = xpr2.layout(blob)
     w0, w1 = struct.unpack_from(">2I", blob, desc)
-    fmt = w1 & 0x3F
-    pitch_texels = ((w0 >> 22) & 0x1FF) * 32 or None
-    unit = 8 if fmt == 18 else 16
-    row = max(1, (w + 3) // 4) * unit
-    out = build_xpr2(name, w, h, fmt, unit, 4, 0, 0x00000D10, dds[0x80:], row, pitch_texels)
-    if out is None:
-        raise ValueError("could not build texture")
-    return out
+    return xpr2.build(name, w, h, w1 & 0x3F, dds[0x80:], ((w0 >> 22) & 0x1FF) * 32 or None)
 
 
 class TexArchive:

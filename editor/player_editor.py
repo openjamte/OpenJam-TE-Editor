@@ -29,7 +29,7 @@ import ant_edit  # noqa: E402
 import ant_categories  # noqa: E402
 import interesting  # noqa: E402
 import attrib_categories  # noqa: E402
-from ast_repack import Archive  # noqa: E402  (path added by attribdb_io)
+from bgfa import Archive  # noqa: E402
 from dump import Vault, TYPE  # noqa: E402
 from vault import T_COLL  # noqa: E402
 from vlthash import hash32  # noqa: E402
@@ -804,9 +804,6 @@ class App(tk.Tk):
         self.boot_var = tk.BooleanVar()
         ttk.Checkbutton(top, text="Skip legal / logo / ESRB screens", variable=self.boot_var,
                         command=self.toggle_boot).pack(side="right", padx=12)
-        self.autosave_var = tk.BooleanVar()
-        ttk.Checkbutton(top, text="Skip autosave notice (experimental)", variable=self.autosave_var,
-                        command=self.toggle_autosave).pack(side="right", padx=12)
         ttk.Label(tab, text="Default = what a match uses unless you change it in the game menu.  "
                   "Options = choices the menu offers: a list like 2,3,5 or min-max:step like 0-10:1.  "
                   "Settings EA hid may show odd labels if you put them in the menu.",
@@ -835,7 +832,6 @@ class App(tk.Tk):
         self.intro_var.set(bool(glob.glob(os.path.join(fmv, "EASbrand*.vp6.disabled"))))
         try:
             self.boot_var.set(fe_tweaks.boot_screen_state(self.game_root()) == "skipped")
-            self.autosave_var.set(fe_tweaks.autosave_skip_state(self.game_root()) == "skipped")
         except Exception:
             self.boot_var.set(False)
         self.show_rules()
@@ -898,15 +894,6 @@ class App(tk.Tk):
             messagebox.showerror("Skip screens", str(ex))
             self.boot_var.set(not self.boot_var.get())
 
-    def toggle_autosave(self):
-        try:
-            fe_tweaks.set_skip_autosave_notice(self.game_root(), self.autosave_var.get())
-            self.status.config(text=("Autosave notice will be answered automatically." if self.autosave_var.get()
-                                     else "Autosave notice restored.") + " (applied now)")
-        except Exception as ex:
-            messagebox.showerror("Autosave notice", str(ex))
-            self.autosave_var.set(not self.autosave_var.get())
-
     def toggle_intro(self):
         fmv = os.path.join(self.game_root(), self.INTRO)
         if self.intro_var.get():
@@ -968,7 +955,6 @@ class App(tk.Tk):
         import types
         backup = m.ast_path + ".original"
         if os.path.exists(backup):
-            from ast_repack import Archive
             a = Archive(backup)
             blobs = {e["name"]: attribdb_io.read_entry(a, e) for e in a.entries}
             self.adv_stock = types.SimpleNamespace(data=blobs["ATTRIBDB_BIN"], vdata=blobs["ATTRIBDB_VLT"])

@@ -17,7 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "out")
 import os as _os  # noqa: E402
 sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", ".."))
-import paths  # noqa: E402,F401  (puts OpenJam's tools folder on sys.path)
+import paths  # noqa: E402
 CBA = paths.ant_file()
 TARGET = "int_dunk_overthetop_720"
 REF_AFTER_WEIGHT = 0x4C

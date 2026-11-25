@@ -5,3 +5,5 @@ __pycache__/
 ant/out/*
 !ant/out/.gitkeep
 save_backups/
+build/
+dist/

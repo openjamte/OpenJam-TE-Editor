@@ -2,7 +2,10 @@
 import os
 import sqlite3
 
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "out")
+import sys as _sys, os as _os  # noqa: E402
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', '..'))
+import paths  # noqa: E402
+OUT = paths.ANT_OUT
 KINDS = {"f32", "s32", "u32", "s16", "u16", "s8", "u8", "bool"}
 db_path = os.path.join(OUT, "values.sqlite")
 if os.path.exists(db_path):
