@@ -52,6 +52,20 @@ LABELS = {
 }
 
 
+def set_in_text(text, setting, attr, value):
+    """text with setting's attr set to value (added if missing), or None if there is no such setting."""
+    for m in SETTING.finditer(text):
+        if 'type="%s"' % setting not in m.group(2):
+            continue
+        body = m.group(2)
+        if re.search(r'\b%s="[^"]*"' % attr, body):
+            new = re.sub(r'\b(%s)="[^"]*"' % attr, lambda mm: '%s="%s"' % (mm.group(1), value), body, count=1)
+        else:
+            new = body.rstrip() + ' %s="%s" ' % (attr, value)
+        return text[:m.start(2)] + new + text[m.end(2):]
+    return None
+
+
 class Rules:
     def __init__(self, game_root):
         self.dir = os.path.join(game_root, "data", "common", "gamemode")
@@ -90,20 +104,11 @@ class Rules:
                 for t in defaults}
 
     def set(self, fname, setting, attr, value):
-        text = self.files[fname]
-        for m in SETTING.finditer(text):
-            if 'type="%s"' % setting not in m.group(2):
-                continue
-            body = m.group(2)
-            if re.search(r'\b%s="[^"]*"' % attr, body):
-                new = re.sub(r'\b(%s)="[^"]*"' % attr, lambda mm: '%s="%s"' % (mm.group(1), value), body, count=1)
-            else:
-                new = body.rstrip() + ' %s="%s" ' % (attr, value)
-            if new != body:
-                self.files[fname] = text[:m.start(2)] + new + text[m.end(2):]
-                return True
+        new = set_in_text(self.files[fname], setting, attr, value)
+        if new is None or new == self.files[fname]:
             return False
-        return False
+        self.files[fname] = new
+        return True
 
     def set_all(self, setting, attr, value):
         return sum(self.set(f, setting, attr, value) for f in self.modes())

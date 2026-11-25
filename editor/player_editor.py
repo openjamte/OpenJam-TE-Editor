@@ -400,6 +400,7 @@ class App(tk.Tk):
         self.target.pack(side="left", padx=6)
         self.target.bind("<<ComboboxSelected>>", lambda e: self.load())
         ttk.Button(top, text="Textures...", command=self.open_textures).pack(side="right")
+        ttk.Button(top, text="Patches...", command=self.open_patches).pack(side="right", padx=6)
 
         # Packed before the tabs and at the bottom, so it is always visible.
         bottom = ttk.Frame(self, padding=8)
@@ -1345,6 +1346,20 @@ class App(tk.Tk):
             return
         texture_browser.Browser(self, self.model.ast_path[: -len(REL)])
 
+    # -------------------------------------------------------------- patches
+    def open_patches(self):
+        if not self.model:
+            messagebox.showinfo("Patches", "Pick the base game or a mod first.")
+            return
+        import patch_window
+        label = self.tlist[self.target.current()][0]
+        mods = [(name[len("Mod: "):], path[: -len(REL)]) for name, path in self.tlist if name.startswith("Mod: ")]
+        patch_window.PatchWindow(self, GAME, self.game_root(), label, mods)
+
+    def reload_after_patch(self):
+        self.model = self.roster = self.ruleset = self.ant = None
+        self.load()
+
     # ---------------------------------------------------------------- common
     def dirty(self):
         return bool((self.model and self.model.dirty()) or (self.roster and self.roster.dirty())
@@ -1411,19 +1426,22 @@ class App(tk.Tk):
     def restore(self):
         if not self.model:
             return
-        if not messagebox.askyesno("Restore", "Put the original ATTRIBDB, bounce.db, rules and dunk/animation file back for this game/mod?\n"
-                                   "(Textures are restored from the Textures window.)"):
+        import jampatch
+        changed, _disabled = jampatch.changed_files(self.game_root())
+        if not changed:
+            messagebox.showinfo("Restore", "Nothing in this game/mod differs from its originals.")
             return
-        b = self.model.ast_path + ".original"
-        if os.path.exists(b):
-            shutil.copy2(b, self.model.ast_path)
-        self.roster.restore()
-        if self.ruleset:
-            self.ruleset.restore()
-        if getattr(self, "ant", None):
-            self.ant.restore()
+        if not messagebox.askyesno("Restore", "Put back the original version of %d changed file(s) in this game/mod?\n"
+                                   "(Players, teams, rules, gameplay, textures, menus and anything a patch "
+                                   "changed. The intro-video setting is separate.)" % len(changed)):
+            return
+        for _rel, original, current in changed:
+            tmp = current + ".new"
+            shutil.copy2(original, tmp)
+            os.replace(tmp, current)  # a new file, so nothing hard-linked to the old one changes
         self.model = self.roster = self.ruleset = self.ant = None
         self.load()
+        self.status.config(text="Restored %d file(s) to their originals." % len(changed))
 
     def quit_app(self):
         if self.dirty() and not messagebox.askyesno("Unsaved", "Quit without saving?"):

@@ -247,7 +247,27 @@ The full format write-up is in **[docs/ANT_FORMAT.md](docs/ANT_FORMAT.md)**; the
 - The static image before "Press Start" is most likely `loading_screen_1280x720_EN`, drawn by the
   program while the menus load.
 
-## 10. Status
+## 10. How mods are distributed, and patches
+
+- johnz1 releases his mods as **PS3 PSN packages** (`.pkg`, content ID `UP0006-NPUB13620_00-...`),
+  not disc images. Legends v2.0 is two packages: one of 864 bytes (2 files) and one of 892 MB
+  (549 files). They contain whole game files. OpenJam's Mod Manager extracts them, converts the
+  PS3 textures to the 360 format and builds a mod folder in which every unchanged file is a
+  **hard link** to the base game's copy, with `data\ps3` a junction to `data\xenon`.
+- Compared entry by entry with the stock 360 game (textures by decoded pixels), Legends changes
+  5,907 of 13,330 archive entries, about **119 MB** compressed. 148 of its 533 data files are
+  byte-identical to the base game. So most of each download is EA's unchanged data.
+- Because mod folders share files with the base game through hard links, **writing a file in place
+  inside a mod changes the base game too**. Every write in this project goes to a new file that then
+  replaces the old one, which breaks the link instead.
+- `.jampatch` ([docs/PATCH_FORMAT.md](docs/PATCH_FORMAT.md)) records changes by meaning where the
+  format is understood (ATTRIBDB slots by hash, bounce.db rows by key **and** name, rule
+  attributes), as changed archive entries otherwise, and as bytes or whole files as a last resort. A
+  diff by meaning is only used if re-applying it reproduces the file exactly. That check caught that
+  johnz1's mode files change each mode's teams as well as its settings.
+- Legends as a patch is 124 MB. Stock game + patch reproduces all 534 files of the installed mod.
+
+## 11. Status
 
 | Change | Status |
 |---|---|
@@ -263,7 +283,7 @@ The full format write-up is in **[docs/ANT_FORMAT.md](docs/ANT_FORMAT.md)**; the
 | ANT speeds / heights / tuning, ATTRIBDB lighting / fire meter / colours | Written; untested |
 | Growing menu files (autosave auto-answer) | **Crashes**, unsolved |
 
-## 11. Open questions
+## 12. Open questions
 
 - Why does the menu runtime reject a grown `Apt Data` movie when every pointer checks out?
 - Which `render_recolouring` vector is which colour, and where do per-team away accessory colours

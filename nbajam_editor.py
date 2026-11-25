@@ -146,6 +146,20 @@ def selftest(out_path):
         return "%d save(s), first opened (%s)" % (len(found), type(s).__name__)
     check("saves", saves)
     check("dunk choosers", lambda: "%d clips" % len(app.ant.dunk_clips))
+
+    def patches():
+        import tempfile
+        import jampatch
+        import patch_window  # noqa: F401  (bundled?)
+        out = os.path.join(tempfile.mkdtemp(), "selftest" + jampatch.EXT)
+        try:
+            m = jampatch.export_edits(root, out, {"name": "selftest"}, log=lambda s: None)
+        except ValueError:
+            return "no saved edits to export"
+        rep = jampatch.apply_patch(out, root, dry=True)
+        return "exported %d change(s); dry run here: %d applied, %d skipped" % (
+            len(m["ops"]), len(rep.lines), len(rep.skipped))
+    check("patches", patches)
     app.destroy()
     with open(out_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")

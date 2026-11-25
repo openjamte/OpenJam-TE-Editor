@@ -16,7 +16,7 @@ checksums, what worked in game, what crashed, and what is still unknown.
 ## What the editor does
 
 Pick the base game or any installed mod at the top. Every save keeps a `.original` backup next to the
-file it changes, and **Restore originals** puts them back.
+file it changes, and **Restore originals** puts back every file that has one.
 
 | Tab | File it edits | What you can change |
 |---|---|---|
@@ -27,6 +27,23 @@ file it changes, and **Restore originals** puts them back.
 | **Graphics & Models** | `ATTRIBDB` | ★ picks (lighting, screen effects, fire meter, team colours), 13 categories, every number in the file |
 | **Gameplay & Animation** | `anim/bounce.cba` (ANT) | ★ picks (size, speed, turbo, reach, dunk range, shot chance, bounciness, power-ups, bosses); which dunk / layup / shot each package plays; dunk playback speed and height; 20 categories over 382,000 values |
 | **Textures…** (button) | `*.ast` archives | View, export to PNG, replace from PNG/JPG, or copy one texture over another |
+| **Patches…** (button) | anything above | Export your changes as a small `.jampatch` file; make a patch from an installed mod (only what it changes from the stock game); apply a patch to the base game or a mod |
+
+## Sharing changes: patches
+
+A `.jampatch` holds only what changed, never the game's own files, so a mod can be shared without
+redistributing EA's data:
+
+- **Export changes** writes everything you've saved in the selected game or mod. The edits made
+  while building this editor came to 98 KB.
+- **Make patch from an installed mod** compares a mod with the stock base game. johnz1's Legends v2.0
+  comes out at **124 MB** instead of its 892 MB PS3 package, and rebuilding it from the stock game
+  plus that patch reproduces all 534 of its files.
+- **Apply** first shows what the patch would change and anything it can't apply here, for example a
+  player the target doesn't have. Player, team, ATTRIBDB and rules changes are matched by name, so a
+  patch made on the base game can also be applied to a mod.
+
+The format is described in [docs/PATCH_FORMAT.md](docs/PATCH_FORMAT.md).
 
 ## Setup
 
@@ -60,6 +77,7 @@ Close the game before saving. OpenJam reads these files at start-up, so restart 
 | `editor/attribdb_io.py` | Unpack / repack `attribdb_big.ast` (RefPack) |
 | `editor/edit.py` | Change player-model fields from the command line |
 | `editor/textures.py` | List / export / replace textures in an `.ast` |
+| `editor/jampatch.py` | `export` / `frommod` / `apply [--dry-run]` / `info` for `.jampatch` files |
 | `editor/bgfa.py`, `editor/xpr2.py`, `editor/aptfile.py` | Archive, texture and menu-script formats (libraries) |
 | `editor/tdb.py`, `editor/savefile.py` | Read and write `bounce.db` and save files (EA TDB) |
 | `editor/apt_dump.py` | Disassemble menu scripts with constant pools resolved |

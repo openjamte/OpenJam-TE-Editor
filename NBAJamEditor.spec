@@ -9,7 +9,7 @@ a = Analysis(
     pathex=[".", "editor", "ant/scripts"],
     datas=[("data/attrib_names.txt", "data")] + ant_scripts,
     # used by the index scripts, which run from source files at first launch
-    hiddenimports=["build_indexes", "player_editor", "antfile", "antdat", "antref", "common", "kinds",
+    hiddenimports=["build_indexes", "player_editor", "jampatch", "patch_window", "texture_browser", "antfile", "antdat", "antref", "common", "kinds",
                    "sqlite3", "json", "uuid", "shutil", "collections", "PIL.DdsImagePlugin", "PIL.ImageTk"],
     excludes=["numpy", "matplotlib", "PyQt5", "PySide6", "IPython"],
 )
