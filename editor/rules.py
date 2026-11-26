@@ -10,6 +10,23 @@ import os
 import re
 import shutil
 
+def choices(rng):
+    """The values a range string allows: '2,3,5', '0-10:1', '-50-50:1', or a mix."""
+    out = set()
+    for part in rng.split(","):
+        part = part.strip()
+        m = re.fullmatch(r"(-?[\d.]+)-(-?[\d.]+):([\d.]+)", part)
+        if m:
+            lo, hi, step = map(float, m.groups())
+            v = lo
+            while v <= hi + 1e-9 and step > 0:
+                out.add(round(v, 4))
+                v += step
+        elif part:
+            out.add(round(float(part), 4))
+    return out
+
+
 SETTING = re.compile(r'<(Float|Integer)\s+([^>]*?)/>')
 ATTR = re.compile(r'(\w+)="([^"]*)"')
 
@@ -103,7 +120,29 @@ class Rules:
         return {t: (defaults[t].most_common(1)[0][0], ranges[t].most_common(1)[0][0], count[t][0], shown[t][0])
                 for t in defaults}
 
+    def check(self, fname, setting, attr, value):
+        """Why value can't go in, or None. A default must be one of the setting's choices:
+        the game drops one that isn't (a 1-minute quarter in a mode offering 2, 3 or 5
+        minutes played with no clock at all)."""
+        a = self.settings(fname).get(setting)
+        if a is None:
+            return None
+        default = value if attr == "default" else a.get("default")
+        rng = value if attr == "range" else a.get("range")
+        if attr not in ("default", "range") or not rng or default is None:
+            return None
+        try:
+            ok = round(float(default), 4) in choices(rng)
+        except ValueError:
+            return None
+        if ok:
+            return None
+        return "%s: %s isn't one of the choices %s" % (fname, default, rng)
+
     def set(self, fname, setting, attr, value):
+        why = self.check(fname, setting, attr, value)
+        if why:
+            raise ValueError(why)
         new = set_in_text(self.files[fname], setting, attr, value)
         if new is None or new == self.files[fname]:
             return False
@@ -111,7 +150,10 @@ class Rules:
         return True
 
     def set_all(self, setting, attr, value):
-        return sum(self.set(f, setting, attr, value) for f in self.modes())
+        """Every mode that has the setting and allows the value. Modes that don't allow it
+        are left alone and listed in self.skipped."""
+        self.skipped = [f for f in self.modes() if self.check(f, setting, attr, value)]
+        return sum(self.set(f, setting, attr, value) for f in self.modes() if f not in self.skipped)
 
     def show_in_menu(self, fname, setting, on=True):
         v = "true" if on else "false"

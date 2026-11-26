@@ -401,6 +401,7 @@ class App(tk.Tk):
         self.target.bind("<<ComboboxSelected>>", lambda e: self.load())
         ttk.Button(top, text="Textures...", command=self.open_textures).pack(side="right")
         ttk.Button(top, text="Patches...", command=self.open_patches).pack(side="right", padx=6)
+        ttk.Button(top, text="Live...", command=self.open_live).pack(side="right")
 
         # Packed before the tabs and at the bottom, so it is always visible.
         bottom = ttk.Frame(self, padding=8)
@@ -805,6 +806,15 @@ class App(tk.Tk):
         self.boot_var = tk.BooleanVar()
         ttk.Checkbutton(top, text="Skip legal / logo / ESRB screens", variable=self.boot_var,
                         command=self.toggle_boot).pack(side="right", padx=12)
+        self.anykey_var = tk.BooleanVar()
+        ttk.Checkbutton(top, text="Any button on Press Start", variable=self.anykey_var,
+                        command=self.toggle_anykey).pack(side="right")
+        self.postgame_var = tk.BooleanVar()
+        ttk.Checkbutton(top, text="Faster post-game screens", variable=self.postgame_var,
+                        command=self.toggle_postgame).pack(side="right", padx=12)
+        self.menus_var = tk.BooleanVar()
+        ttk.Checkbutton(top, text="Faster menus", variable=self.menus_var,
+                        command=self.toggle_menus).pack(side="right")
         ttk.Label(tab, text="Default = what a match uses unless you change it in the game menu.  "
                   "Options = choices the menu offers: a list like 2,3,5 or min-max:step like 0-10:1.  "
                   "Settings EA hid may show odd labels if you put them in the menu.",
@@ -835,6 +845,18 @@ class App(tk.Tk):
             self.boot_var.set(fe_tweaks.boot_screen_state(self.game_root()) == "skipped")
         except Exception:
             self.boot_var.set(False)
+        try:
+            self.anykey_var.set(fe_tweaks.any_button_state(self.game_root()) == "any")
+        except Exception:
+            self.anykey_var.set(False)
+        try:
+            self.postgame_var.set(fe_tweaks.numbers_state(self.game_root(), fe_tweaks.FAST_POSTGAME) == "on")
+        except Exception:
+            self.postgame_var.set(False)
+        try:
+            self.menus_var.set(fe_tweaks.numbers_state(self.game_root(), fe_tweaks.FAST_MENUS) == "on")
+        except Exception:
+            self.menus_var.set(False)
         self.show_rules()
 
     def show_rules(self):
@@ -875,9 +897,19 @@ class App(tk.Tk):
         value = value.strip()
         if not value:
             return
-        n = rs.set_all(setting, attr, value) if fname is None else int(rs.set(fname, setting, attr, value))
-        if n:
-            self.status.config(text="%s %s -> %s in %d mode file(s) (not saved)" % (setting, attr, value, n))
+        try:
+            n = rs.set_all(setting, attr, value) if fname is None else int(rs.set(fname, setting, attr, value))
+        except ValueError as ex:
+            messagebox.showerror("Not allowed", "%s\n\nThe game ignores a default that isn't one of the "
+                                 "setting's choices (a quarter length it doesn't offer means no clock). "
+                                 "Change the choices (Options) first, or pick one of them." % ex)
+            self.show_rules()
+            return
+        skipped = getattr(rs, "skipped", []) if fname is None else []
+        msg = "%s %s -> %s in %d mode file(s) (not saved)" % (setting, attr, value, n)
+        if skipped:
+            msg += "; left %d mode(s) alone that don't offer %s" % (len(skipped), value)
+        self.status.config(text=msg)
 
     def rule_menu(self, fname, setting, on):
         rs = self.ruleset
@@ -894,6 +926,35 @@ class App(tk.Tk):
         except Exception as ex:
             messagebox.showerror("Skip screens", str(ex))
             self.boot_var.set(not self.boot_var.get())
+
+    def toggle_postgame(self):
+        try:
+            fe_tweaks.set_numbers(self.game_root(), fe_tweaks.FAST_POSTGAME, self.postgame_var.get())
+            self.status.config(text=("Match rewards count up faster, highlights are 5 s, the end-of-game "
+                                     "menu responds at once." if self.postgame_var.get()
+                                     else "Post-game screens back to stock timing.") + " (applied now)")
+        except Exception as ex:
+            messagebox.showerror("Post-game screens", str(ex))
+            self.postgame_var.set(not self.postgame_var.get())
+
+    def toggle_menus(self):
+        try:
+            fe_tweaks.set_numbers(self.game_root(), fe_tweaks.FAST_MENUS, self.menus_var.get())
+            self.status.config(text=("Menu screens slide in/out and menus fade in about 2.5x faster."
+                                     if self.menus_var.get()
+                                     else "Menu timing back to stock.") + " (applied now)")
+        except Exception as ex:
+            messagebox.showerror("Faster menus", str(ex))
+            self.menus_var.set(not self.menus_var.get())
+
+    def toggle_anykey(self):
+        try:
+            fe_tweaks.set_any_button_starts(self.game_root(), self.anykey_var.get())
+            self.status.config(text=("Any button now gets past Press Start." if self.anykey_var.get()
+                                     else "Press Start needs START again.") + " (applied now)")
+        except Exception as ex:
+            messagebox.showerror("Press Start", str(ex))
+            self.anykey_var.set(not self.anykey_var.get())
 
     def toggle_intro(self):
         fmv = os.path.join(self.game_root(), self.INTRO)
@@ -1355,6 +1416,13 @@ class App(tk.Tk):
         label = self.tlist[self.target.current()][0]
         mods = [(name[len("Mod: "):], path[: -len(REL)]) for name, path in self.tlist if name.startswith("Mod: ")]
         patch_window.PatchWindow(self, GAME, self.game_root(), label, mods)
+
+    def open_live(self):
+        if not self.model:
+            messagebox.showinfo("Live", "Pick the game or mod you're playing first.")
+            return
+        import live_panel
+        live_panel.LivePanel(self, self.game_root())
 
     def reload_after_patch(self):
         self.model = self.roster = self.ruleset = self.ant = None
