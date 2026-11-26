@@ -204,19 +204,21 @@ def slerp(a, b, t):
     return tuple(x / n for x in r)
 
 
-def merge(frames, layout, q_def, rot_names, vec_names, t_def=None):
+def merge(frames, layout, q_def, rot_names, vec_names, t_def=None, gaps=False):
     """Export frames -> [(quats per rig rotation slot, vectors per rig vector slot)], constants
-    filled in. Frames the export couldn't get are interpolated from the nearest real ones."""
+    filled in. gaps=True (recorder files, which miss frames): frames that don't hold a
+    rotation are interpolated from the nearest real ones. The game's quaternions are up to ~5%
+    off unit length, so the test is loose; a complete export is taken as it is."""
     _rig, ar, av, cq, cv = layout
     total_r, total_v = len(rot_names), len(vec_names)
     nr = len(ar)
 
     def real(fr):
         q = [struct.unpack_from(">4f", fr, 16 * k) for k in range(nr)]
-        if q and abs(sum(v * v for v in q[min(2, nr - 1)]) - 1) > 1e-3:
+        if gaps and q and abs(sum(v * v for v in q[min(2, nr - 1)]) - 1) > 0.1:
             return None
         v = [struct.unpack_from(">4f", fr, 16 * nr + 16 * k)[:3] for k in range(len(av))]
-        if not q and not any(any(x) for x in v) and av:
+        if gaps and not q and not any(any(x) for x in v) and av:
             return None
         return q, v
     got = [real(fr) for fr in frames]
@@ -310,12 +312,12 @@ def main():
     layouts = clip_layouts(af)
     os.makedirs(a.out_dir, exist_ok=True)
 
-    def convert(anim_id, frames):
+    def convert(anim_id, frames, gaps=False):
         name, layout = layouts.get(anim_id, ("anim_%08x" % anim_id, None))
         if layout is None:
             return "skip %s: channel layout not understood" % name
         joints, t_def, q_def, rot, vec = rigs[layout[0]]
-        filled, _real = merge(frames, layout, q_def, rot, vec, t_def)
+        filled, _real = merge(frames, layout, q_def, rot, vec, t_def, gaps)
         if not filled:
             return "skip %s: no usable frames" % name
         write_bvh(os.path.join(a.out_dir, name + ".bvh"), joints, t_def, q_def, rot, vec, filled, a.fps)
@@ -329,7 +331,7 @@ def main():
             rows.append((cover, layouts.get(anim_id, ("anim_%08x" % anim_id,))[0], keys))
             if cover < a.min_cover:
                 continue
-            if convert(anim_id, [got.get(k, bytes(16)) for k in range(keys)]) is None:
+            if convert(anim_id, [got.get(k, bytes(16)) for k in range(keys)], gaps=True) is None:
                 n += 1
         rows.sort(reverse=True)
         full = sum(1 for c, _n, _k in rows if c >= 0.999)

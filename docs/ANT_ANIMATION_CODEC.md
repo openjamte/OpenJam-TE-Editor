@@ -122,3 +122,20 @@ The decoder's output is the clip's *animated* channels only. To rebuild full pos
   stanchion halves of dunks and by every shot_success/shot_miss rim clip).
 - Vector slots are local translations (Hips.t carries the jump); the BVH gives those joints
   position channels, which replace the bone offset.
+
+## The way back in: replacing clips at runtime (27 Nov) - works
+
+OpenJam build, `NBAJAM_ANIM_REPLACE=1`: at the four evaluate call sites (the recorder hooks),
+right after the game decodes a block and before it reads it, the block's frames are
+overwritten with ours for every clip listed in `anim_replace.bin` (next to the exe):
+'REPL', AnimId, keys, bytes per frame (LE u32), then frames in the game's layout (the clip's
+animated channels). `ant/scripts/bvh_to_anim.py OUT.bin TARGET=source.bvh [--loop]` makes it
+from any BVH with our skeleton (joints matched by name, resampled or looped to the target's
+length).
+
+- Round trip clip -> BVH -> game layout: within 0.03 deg (0.5 deg on one near-gimbal joint);
+  the net's scale channels can't be stored in BVH and come back as 1.
+- In game: tipoff_idle_offball_a/b replaced with looped taunt_standing08/10; the recorder
+  (run after the replacement) saw 161/161 and 171/171 frames identical to ours.
+- Fixed on the way: the BVH export treated ~5% of frames as gaps (the game's quaternions are
+  up to ~5% off unit length) and interpolated them; complete exports are now taken as is.
