@@ -139,3 +139,19 @@ length).
   (run after the replacement) saw 161/161 and 171/171 frames identical to ours.
 - Fixed on the way: the BVH export treated ~5% of frames as gaps (the game's quaternions are
   up to ~5% off unit length) and interpolated them; complete exports are now taken as is.
+
+## Player models (27 Nov) - reading and skinning works
+
+`ant/scripts/player_model.py` reads the RSF models in `ge_player_big.ast` (518 of the 1,731
+entries; the rest are XPR2 textures). Parts come as `<PART>_GEO` (VFMT text vertex format:
+half-float position / normal / uv; STRM vertices; INDX/ID16 16-bit triangle list) plus
+`<PART>_MESH` (WEIT: 3 weights + 3 bone index bytes per vertex; SKTN: bone names + inverse
+bind matrices, row-vector convention).
+
+- The 57 skinned bones are rig joints by name, and every inverse bind matrix (transposed)
+  times the rig's rest-pose world matrix is identity within 0.0014: the meshes are bound to
+  exactly the skeleton the animations drive. AVERAGE_BODY (1,710 verts), _JERSEY, _SHOES
+  posed by dunk_basic_2hand_layup frames deform correctly.
+- Body types AVERAGE / RIPPED / THIN / FEM (+ mascots, Jambot, Roswell, Stickman...), jersey
+  necklines, shoe models. The head is a 4-vertex quad on the Head bone (the flat photo head),
+  textured with <PLAYER>_HOME/AWAY_HEAD_DIF.
