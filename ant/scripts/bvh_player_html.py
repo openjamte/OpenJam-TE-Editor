@@ -76,7 +76,9 @@ draw();
 
 def bake(path):
     joints, frames, _ft = parse(path)
-    keep = [i for i, j in enumerate(joints) if j["name"] not in SKIP]
+    fingers = ("Thumb", "Index", "Middle", "Ring", "Pinky")
+    keep = [i for i, j in enumerate(joints) if j["name"] not in SKIP
+            and not any(f in j["name"] for f in fingers)]
     remap = {old: new for new, old in enumerate(keep)}
     bones = []
     for i in keep:
@@ -89,7 +91,7 @@ def bake(path):
     out = []
     for fr in frames:
         ps = pose(joints, fr)
-        out.append([[round(ps[i][k], 3) for k in range(3)] for i in keep])
+        out.append([[round(ps[i][k], 2) for k in range(3)] for i in keep])
     return {"name": os.path.basename(path)[:-4], "bones": bones, "head": head, "frames": out}
 
 

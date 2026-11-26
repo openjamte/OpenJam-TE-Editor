@@ -65,3 +65,34 @@ decode (`0x828BF2A8`) understood in full.
   indices reach 0x4E). Next: try the rig's combined DOF order (q and t interleaved per joint) or
   the DofSet the animatable's rig binds.
 - Viewer: ant/viewer/bvh_viewer.html (three.js BVHLoader); GIF: ant/scripts/bvh_gif.py.
+
+## Viability of exporting every clip (27 Nov)
+
+- Data layout: every clip has exactly ceil(keys/8) blocks; `Data` = sum(FrameBlockSizes) plus
+  ~1,135-1,145 bytes (about 71 channels x 16 bytes: a per-channel header).
+- In memory, all 742 runtime clip objects exist from boot, and the compressed data is resident at
+  the clip object's +104 pointer: 636 clips identical to the file, 102 partly (header placement
+  guess), 4 not found. What streams during play is the per-block *decode buffers*
+  (`0x8230EA08` lists the blocks that have one), not the compressed bytes.
+- So the game's own decode chain can be run on any block of any clip from a hook, given buffers
+  and a decoder object we build: 0x828F76C8 (driver) -> 0x828D99F0 (per-channel unpack, vector
+  bit-unpacking) -> 0x828F75F0/0x828BF2A8 (bulk) -> 0x828DA198 -> 0x828D9828 (+0x828D9048,
+  0x828D91C0; inverse DCT) -> 0x828BF418 (quaternions) / 0x828BF970 -> 0x828BF720.
+- A Python re-implementation is ~2,000 mostly-VMX instructions (unpack ~820, DCT ~300,
+  quaternions/vectors ~340, constant merge ~630): viable but weeks; needed for an encoder.
+
+## Exporting every clip (27 Nov) - works
+
+`NBAJAM_ANIM_EXPORT=all` (OpenJam build, src/anim_probe.cpp), in a scripted match:
+
+- Block cache entry: block number +20, **decode state +44 (2 = decoded)**, +40 must be 0, frames from
+  +64. Borrowing cache slot 0 (`state+132+20` / entry at `+52`) and clearing +40/+44 makes the game's
+  evaluator decode any block of the clip.
+- To reach clips that aren't playing, the hook applies the decoder set-up's arithmetic
+  (`0x828D8E08`) for another clip to a playing full-body decoder (+44 floats/frame, +48 constants,
+  +52 aligned size, +56 components per rotation, +80..+108 section pointers; the clip's +108 =
+  data + ConstPaletteSize*4), exports it, then restores the decoder and invalidates its block.
+- Result: 481 full-body clips (66 rotations, 5 vectors, no constants) exported in one pass, 65 MB.
+  Every clip also in the recorded reference (35 clips, 1,771 frames) is byte-identical.
+- Not yet: the ~260 clips of other shapes (partial channel sets with constants) - same method,
+  needs a playing decoder of each shape, plus the constant-channel map for BVH.
