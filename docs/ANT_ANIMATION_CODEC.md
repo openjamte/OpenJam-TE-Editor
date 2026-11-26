@@ -1,0 +1,67 @@
+# ANT animation data (VBR2) — what is known
+
+Findings from November 2026, reading OpenJam's generated code (guest addresses below) and
+capturing the running game. Companion to [ANT_FORMAT.md](ANT_FORMAT.md).
+
+## The clips
+
+- `bounce.cba` holds **742 `Vbr2AnimationAsset`** clips. `AnimationAsset.CodecType` is
+  `0x56425232` = **"VBR2"**. `EndFrame`/`NumKeys` give the length (a basic one-hand dunk: 78 keys).
+- Skeletons (`SkeletonAsset`): `Bounce_ANT_Skeleton_Rig` **88 joints** (players), `Basketball_Rig`
+  6, `stanchion_rig` 15. Joints are `{JointName, ParentIndex}`; joint 0 `Reference`, 1 `AITrajectory`
+  (`TrajJointIndex` = 1).
+- Player clips animate **66 rotation channels + 5 vector channels** (`Rotations`, `Vectors`,
+  `Floats`, `Const*`). `ChannelToDofIndices` maps channels to the rig's degrees of freedom.
+- Compression: **DCT over blocks of 8 frames** (`FrameBlockSizes` has ceil(keys/8) entries,
+  `DctScale`), quantised; constant channels stored once (`ConstantPalette`, `ConstChanMapSize`);
+  vectors use `VectorScale`, `VectorOffsetScale`, `VectorOffsetSize`.
+
+## The decoder in the game (guest code)
+
+| Address | What it does |
+|---|---|
+| `0x828BE758` | returns `'VBR2'` (the codec's type) |
+| `0x82906C98`, `0x82906D98` | per playing animation: evaluate two frames (for blending) via `0x828F78D8` |
+| **`0x828F78D8(state, frame)`** | **evaluate a clip at a frame**: block = frame>>3; `0x828DA068` checks the block cache, `0x828F76C8` → `0x828F75F0` → `0x828BF2A8` decodes a block; then `0x828DA198` |
+| `0x828BF2A8` | bulk block decode (called in chunks; ~400/s in a match) |
+| `0x828DA198` | turns a decoded frame into the pose: `0x828BF418` (rotations → quaternions, uses sin/cos at `0x82220E70`), then `0x828BF970` (→ `0x828BF720`) |
+
+Decoder state (the object passed as r3, one per playing animation): `+28/+32/+36/+40` frame
+indices (frames either side of the current time), `+0x3C/+0x40` blend fractions, `+0x98` block
+(frame/8), `+72` → the clip (its Flags at +76, Rotations at +78, i.e. file `payload+0x5C` = ptr+76),
+`+68` → cache/working data, results stored at `+116` / `+124`.
+
+Output (`r4` into `0x828BF418`/`0x828BF970`): an array of **unit quaternions (x, y, z, w,
+big-endian floats)** — confirmed on a capture (249 of 256 four-float groups have length 1).
+Clips are not loaded as one block: each lives at its own 128-byte-aligned guest address.
+
+## Tools
+
+- OpenJam (local build) `src/anim_probe.cpp`: `NBAJAM_ANIM_PROBE=1` counts calls / logs args of
+  the codec functions; `NBAJAM_ANIM_CAPTURE=1` writes `anim_capture.bin` (state + pose buffer per
+  evaluation at `0x828BF970`).
+- Unattended runs: `NBAJAM_INPUT_SCRIPT` walks into a match; the SDK patch
+  `0008-run-silent-without-audio-device.patch` lets the game run with no audio output.
+
+## Next
+
+Call `0x828F78D8` from a hook for every frame of a playing clip (using the game's own decoder
+object, then restoring it), dump the quaternions, map channels to the 88 joints via
+`ChannelToDofIndices`, write BVH for Blender. An encoder (for new animations) needs the block
+decode (`0x828BF2A8`) understood in full.
+
+## Status (end of 26 Nov session)
+
+- Calling `0x828F78D8` for arbitrary frames only returns blocks already in the clip's block cache
+  (`0x8230EA08` looks the block up in a list filled ahead of time by streaming), so the export hook
+  (`NBAJAM_ANIM_EXPORT`) gets block 0 right and stale data after.
+- The recorder (`NBAJAM_ANIM_RECORD=1`, hooks after the game's evaluate calls at 0x82906D04/D14/DB4/DC4)
+  works: 8 unattended minutes gave 124 clips, 45 complete (`anim_frames.bin`).
+- A frame is ((Floats+3)&~3 + (Rotations+Vectors)*4) floats: rotations (x y z w) then vectors.
+  Full-body clips (66 rot) use AnimRig slot order minus deltaQ/deltaT - verified by drawing a
+  standing pose. Partial clips (34-58 rot) need `ChannelToDofIndices`: IndexData is (count, first
+  index) byte pairs - for full-body clips 1+1+31+31+2 = 66 rotations then 1+1+3 = 5 vectors - but the
+  index space is not yet identified (neither AntRig nor AnimRig flattened slot order fits;
+  indices reach 0x4E). Next: try the rig's combined DOF order (q and t interleaved per joint) or
+  the DofSet the animatable's rig binds.
+- Viewer: ant/viewer/bvh_viewer.html (three.js BVHLoader); GIF: ant/scripts/bvh_gif.py.

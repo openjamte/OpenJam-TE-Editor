@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>NBA JAM OFE animation viewer</title>
+<style>
+  html, body { margin: 0; height: 100%; font: 14px system-ui, sans-serif; background: #15171c; color: #ddd; }
+  #bar { position: absolute; top: 0; left: 0; right: 0; display: flex; gap: 12px; align-items: center;
+         padding: 8px 12px; background: rgba(20,22,28,.9); z-index: 2; flex-wrap: wrap; }
+  #bar label { cursor: pointer; background: #2d6cdf; color: #fff; padding: 5px 10px; border-radius: 4px; }
+  #bar input[type=file] { display: none; }
+  #files { min-width: 260px; background: #22252d; color: #ddd; border: 1px solid #444; padding: 4px; }
+  #scrub { flex: 1; min-width: 200px; }
+  #info { color: #9aa; white-space: nowrap; }
+  button { background: #333844; color: #ddd; border: 1px solid #555; padding: 4px 10px; border-radius: 4px; cursor: pointer; }
+  #hint { position: absolute; bottom: 10px; left: 12px; color: #778; font-size: 12px; }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="bar">
+  <label>Open BVH files…<input id="pick" type="file" accept=".bvh" multiple></label>
+  <select id="files"></select>
+  <button id="play">Pause</button>
+  <input id="scrub" type="range" min="0" max="0" value="0">
+  <span>speed <select id="speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option></select></span>
+  <span id="info">no clip loaded</span>
+</div>
+<div id="hint">Drag to orbit · scroll to zoom · right-drag to pan · left side blue, right side red</div>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { BVHLoader } from "three/addons/loaders/BVHLoader.js";
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(devicePixelRatio);
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x15171c);
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.01, 1000);
+const controls = new OrbitControls(camera, renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x444466, 1.2));
+const grid = new THREE.GridHelper(40, 40, 0x445, 0x2a2d36);
+scene.add(grid);
+
+const SKIP = new Set(["Reference", "AITrajectory", "Trajectory", "TrajectoryEnd"]);
+const files = new Map();
+let mixer = null, action = null, skeletonGroup = null, bones = [], sticks = null, clipDur = 0, playing = true;
+
+function clear() {
+  if (skeletonGroup) scene.remove(skeletonGroup);
+  if (sticks) scene.remove(sticks);
+  skeletonGroup = sticks = null; mixer = action = null; bones = [];
+}
+
+function load(name) {
+  clear();
+  const result = new BVHLoader().parse(files.get(name));
+  const root = result.skeleton.bones[0];
+  skeletonGroup = new THREE.Group();
+  skeletonGroup.add(root);
+  scene.add(skeletonGroup);
+  bones = result.skeleton.bones;
+  // one line segment per bone to its parent, coloured by side
+  const pairs = bones.filter(b => b.parent && b.parent.isBone && !SKIP.has(b.name) && !SKIP.has(b.parent.name));
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(pairs.length * 6), 3));
+  const col = new Float32Array(pairs.length * 6);
+  pairs.forEach((b, i) => {
+    const c = b.name.startsWith("Left") ? [0.25, 0.45, 1] : b.name.startsWith("Right") ? [1, 0.3, 0.3] : [0.9, 0.9, 0.9];
+    col.set(c, i * 6); col.set(c, i * 6 + 3);
+  });
+  geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+  sticks = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ vertexColors: true }));
+  sticks.userData.pairs = pairs;
+  scene.add(sticks);
+  mixer = new THREE.AnimationMixer(root);
+  action = mixer.clipAction(result.clip);
+  action.play();
+  clipDur = result.clip.duration;
+  const frames = result.clip.tracks[0] ? result.clip.tracks[0].times.length : 0;
+  document.getElementById("scrub").max = Math.max(0, frames - 1);
+  document.getElementById("info").textContent = `${name} · ${frames} frames · ${clipDur.toFixed(2)} s`;
+  // frame the camera on the figure
+  mixer.update(0); skeletonGroup.updateMatrixWorld(true);
+  const box = new THREE.Box3();
+  bones.filter(b => !SKIP.has(b.name)).forEach(b => box.expandByPoint(b.getWorldPosition(new THREE.Vector3())));
+  const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()).length() || 10;
+  grid.position.y = box.min.y;
+  grid.scale.setScalar(size / 10);
+  controls.target.copy(c);
+  camera.position.copy(c).add(new THREE.Vector3(size * 0.9, size * 0.35, size * 1.1));
+  controls.update();
+}
+
+document.getElementById("pick").addEventListener("change", async e => {
+  const sel = document.getElementById("files");
+  for (const f of e.target.files) files.set(f.name, await f.text());
+  sel.innerHTML = [...files.keys()].sort().map(n => `<option>${n}</option>`).join("");
+  load(sel.value);
+});
+document.getElementById("files").addEventListener("change", e => load(e.target.value));
+document.getElementById("play").addEventListener("click", e => {
+  playing = !playing; e.target.textContent = playing ? "Pause" : "Play";
+});
+document.getElementById("scrub").addEventListener("input", e => {
+  if (!action) return;
+  playing = false; document.getElementById("play").textContent = "Play";
+  const n = +e.target.max || 1;
+  action.time = clipDur * (+e.target.value) / n; mixer.update(0);
+});
+
+const clock = new THREE.Clock();
+function tick() {
+  requestAnimationFrame(tick);
+  const dt = clock.getDelta();
+  if (mixer && playing) {
+    mixer.update(dt * +document.getElementById("speed").value);
+    const s = document.getElementById("scrub");
+    s.value = Math.round((action.time / (clipDur || 1)) * (+s.max || 0));
+  }
+  if (sticks) {
+    const pos = sticks.geometry.attributes.position, v = new THREE.Vector3();
+    sticks.userData.pairs.forEach((b, i) => {
+      b.parent.getWorldPosition(v); pos.setXYZ(i * 2, v.x, v.y, v.z);
+      b.getWorldPosition(v); pos.setXYZ(i * 2 + 1, v.x, v.y, v.z);
+    });
+    pos.needsUpdate = true;
+  }
+  controls.update();
+  renderer.render(scene, camera);
+}
+tick();
+addEventListener("resize", () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
