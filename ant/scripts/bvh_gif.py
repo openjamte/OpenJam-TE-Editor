@@ -64,7 +64,8 @@ def pose(joints, fr):
             world.append((R, pos))
         else:
             PR, PP = world[j["parent"]]
-            o = app(PR, j.get("off", (0, 0, 0)))
+            has_pos = any(ch.endswith("position") for ch in j.get("ch", []))
+            o = app(PR, pos if has_pos else j.get("off", (0, 0, 0)))   # position channels replace the offset
             world.append((mul(PR, R), tuple(PP[k] + o[k] for k in range(3))))
     return [w[1] for w in world]
 

@@ -68,6 +68,8 @@ function draw(){
     g.lineWidth = 5; g.beginPath(); g.moveTo(A[0], A[1]); g.lineTo(B[0], B[1]); g.stroke(); }
   if (clip.head >= 0){ const H = proj(f[clip.head]), r = clip.ext * 0.035 * Math.min(cv.width, cv.height) * 0.8 / clip.ext;
     g.strokeStyle = "#e6e6e6"; g.lineWidth = 3; g.beginPath(); g.arc(H[0], H[1] - r*0.2, r, 0, 7); g.stroke(); }
+  if (clip.ball >= 0){ const B = proj(f[clip.ball]), r = 0.6 * Math.min(cv.width, cv.height) * 0.8 / clip.ext;
+    g.fillStyle = "#ff8c1a"; g.beginPath(); g.arc(B[0], B[1], Math.max(r, 4), 0, 7); g.fill(); }
   g.fillStyle = "#778"; g.fillText("frame " + (Math.floor(t)+1) + "/" + clip.frames.length + "  ·  drag to orbit  ·  left blue, right red", 10, cv.height - 10);
   requestAnimationFrame(draw); }
 draw();
@@ -88,11 +90,13 @@ def bake(path):
             side = 1 if name.startswith("Left") else 2 if name.startswith("Right") else 0
             bones.append([remap[i], remap[p], side])
     head = next((remap[i] for i in keep if joints[i]["name"] == "Head"), -1)
+    ball = next((remap[i] for i in keep if joints[i]["name"] == "Ball"), -1)
+    bones = [b for b in bones if b[0] != ball]   # the ball is a dot, not a bone from the rim
     out = []
     for fr in frames:
         ps = pose(joints, fr)
         out.append([[round(ps[i][k], 2) for k in range(3)] for i in keep])
-    return {"name": os.path.basename(path)[:-4], "bones": bones, "head": head, "frames": out}
+    return {"name": os.path.basename(path)[:-4], "bones": bones, "head": head, "ball": ball, "frames": out}
 
 
 def main():

@@ -96,3 +96,29 @@ decode (`0x828BF2A8`) understood in full.
   Every clip also in the recorded reference (35 clips, 1,771 frames) is byte-identical.
 - Not yet: the ~260 clips of other shapes (partial channel sets with constants) - same method,
   needs a playing decoder of each shape, plus the constant-channel map for BVH.
+
+## All clips, every layout (27 Nov) - works
+
+`NBAJAM_ANIM_EXPORT=all` now runs every resident clip (741 of 742; `pass_outoftwohanddunk0`
+isn't loaded in a match) through one playing full-body decoder, whatever its layout. All 79
+clips that are also in the recorded reference (47 of them partial) match value for value
+(152,854 channels); only the unused fourth word of vectors differs (stale memory).
+
+The decoder's output is the clip's *animated* channels only. To rebuild full poses
+(scripts/anim_to_bvh.py):
+
+- **Data** starts with the constant channels: one ConstantPalette index per component (4 per
+  rotation, 3 per vector, then floats); then ConstChanMapSize bytes of **run lengths** over the
+  clip's channels, alternating animated / constant, starting with animated (fits all 259
+  partial clips); padding to 4; per-channel header (d44*4); vector offsets; DCT blocks.
+- constant rotation component = `2*palette[i] - 1` (unit length); constant vector component =
+  `VectorConstMin + VectorConstDelta*palette[i]` (hand-aux offsets come out equal to the rig's
+  rest pose, mirrored left/right).
+- channels are rotations then vectors; **ChannelToDofIndices** ((count, first DOF) byte pairs)
+  gives each channel's rig DOF. A complete clip fixes DOF -> AnimRig slot order, so clips with
+  fewer channels (hoop without ball: `0d00`; a pass without ball scale) map through it.
+- Rigs: player `Bounce_ANT_Skeleton_Rig` (66 rot + 5 vec), `stanchion_rig` (8 + 7: arm,
+  backboard, rim, three net segments with translation and scale, and the ball - used by the
+  stanchion halves of dunks and by every shot_success/shot_miss rim clip).
+- Vector slots are local translations (Hips.t carries the jump); the BVH gives those joints
+  position channels, which replace the bone offset.
