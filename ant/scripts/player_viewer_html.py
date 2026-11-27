@@ -79,7 +79,8 @@ new GLTFLoader().parse(bytes.buffer, "", gltf => {
     head.geometry.computeBoundingBox();
     // viewer-only placement: by the data the chin lands ~0.7 above the top of the neck mesh
     const ctr = head.geometry.boundingBox.getCenter(new THREE.Vector3());
-    ctr.z = 0; ctr.y -= 0.3;   // centred over the neck (the quad itself sits 0.54 forward), a little lower
+    sprite.userData.toward = ctr.z;   // the quad sits this far in front of the head: towards the viewer, as a billboard
+    ctr.z = 0; ctr.y -= 0.3;
     sprite.userData.centre = ctr.applyMatrix3(inv);
   }
   const ballMesh = new THREE.Mesh(new THREE.SphereGeometry(0.5, 32, 16), new THREE.MeshStandardMaterial({ color: 0xe8661c, roughness: 0.6 }));
@@ -110,6 +111,8 @@ new GLTFLoader().parse(bytes.buffer, "", gltf => {
     root.updateMatrixWorld(true);
     if (sprite) {
       sprite.position.copy(sprite.userData.centre).applyMatrix4(headBone.matrixWorld);
+      // pushed towards the camera, so the flat head is drawn in front of the neck and shoulders
+      sprite.position.add(camera.position.clone().sub(sprite.position).normalize().multiplyScalar(sprite.userData.toward));
       // pick the atlas photo by where the camera is, seen from the head:
       // front (smiling), three-quarter either side (mirrored for one), or the back of the head
       const c = camera.position.clone().applyMatrix4(new THREE.Matrix4().copy(headBone.matrixWorld).invert());
