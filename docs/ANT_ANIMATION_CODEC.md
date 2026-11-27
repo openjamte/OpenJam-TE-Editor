@@ -181,3 +181,20 @@ bind matrices, row-vector convention).
   renderer+656), 0x82759880 (vector helper).
 - Test launches: start the game through a .cmd (PowerShell Start-Process split the save path
   at the space in the user folder's name) and give it a copy of the saves.
+
+### In-game camera, continued (27 Nov) - free camera renders; hand-back not solved
+
+- Camera shader parameters: table pointer at 0x82BCFBF0; entries point at parameters whose
+  current value is at +76: +0xDC projection, +0xE0 view (row-vector; eye = -t R^T), +0xE8 eye
+  (x y z w), +0xEC (view x projection) transposed. sub_823F1B40 reads a matrix parameter,
+  sub_823F1690 writes one; sub_82810C08 is a sub-pass that swaps the view and restores it.
+- The scene function sub_82818F00 copies the view parameter into renderer+656 at its end;
+  render passes (sub_8280AF58) copy renderer+656 into their records.
+- Writing view + vp + eye (and each pass's view at loc_8280B740) moves the whole rendered
+  scene: overhead, turned, raised and floor-level shots captured (OpenJam render capture).
+- Open problem: the game's camera then stays on our view after handing back. Restoring the
+  three parameters at the end of sub_82818F00 is too early (the scene still draws with the
+  game's), restoring them once on hand-back isn't enough (something else - probably
+  renderer+656 or the camera object itself - carries the view on). Next: find the camera
+  update that writes the view parameter in gameplay (none seen in a 2 s watch apart from
+  the sub-pass, so it may write through renderer+656 or another path).
