@@ -155,3 +155,14 @@ bind matrices, row-vector convention).
 - Body types AVERAGE / RIPPED / THIN / FEM (+ mascots, Jambot, Roswell, Stickman...), jersey
   necklines, shoe models. The head is a 4-vertex quad on the Head bone (the flat photo head),
   textured with <PLAYER>_HOME/AWAY_HEAD_DIF.
+- Textures: `<PLAYER>_<SIDE>_HEAD_DIF` is a 4 x 2 atlas (front expressions; row 2: front,
+  three-quarter profile, back of head) - the viewer picks front / profile (mirrored for the
+  other side) / back by camera angle. `<SURNAME>_<SIDE>_JERSEY_CM` maps onto the neckline
+  meshes (`_JERSEY_UNECK/VNECK/TNECK`), not the plain `_JERSEY` mesh. Shoes: `<BRAND_MODEL>_CM`.
+  `_BODY_DIF` is a white mask the game tints, so the skin colour is taken from the face photo.
+- The head quad's coordinates are offsets from the head in rest-pose world axes (y up, z
+  forward).
+- `player_gltf.py` writes a rigged, textured .glb (Blender: File > Import > glTF) with any
+  exported clips as animations; `player_viewer_html.py` makes a self-contained WebGL page
+  (three.js inlined via an import map of data: URLs) with follow / free-fly / first-person
+  cameras.
