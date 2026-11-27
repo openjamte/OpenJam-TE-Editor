@@ -205,3 +205,18 @@ bind matrices, row-vector convention).
   camera from the parameter before overwriting it. Field of view: written into +0xDC.
 - Arena coverage: only what the broadcast camera sees is built - looking towards the
   broadcast side, or from behind the near sideline, shows black; the ends are dimly lit.
+
+## Body-part scaling (27 Nov) - works, slot names not mapped yet
+
+- Every rig joint has a scale default (88 `<joint>.s` in DefaultVector3Values); no clip animates
+  them. At runtime the defaults live in an array of 16-byte vec4 entries (found by the bytes of
+  the Hips.t default, around 0xBB6BC9A0 in recent runs), in skeleton-ish order but not the
+  asset's order and not a simple t/s alternation (two scale entries between Hips.t and
+  LeftUpLeg.t, none between LeftToeBase.t and LeftUpLegTwist.t).
+- Values are copied into the players when they're created: set them at the title screen and the
+  match shows them (live changes mid-match don't).
+- Confirmed effects (by asset-order offset from Hips.t, which is NOT the right name mapping):
+  +0x500 (asset "RightFoot.s") 2.5 -> giant foot and lower leg; +0x540 ("LeftHand.s") 2.5 -> giant
+  hand; +0xC0 with +0x200 1.7 -> shorts stretch to the ankles; +0x100 with +0x240 2.0 -> huge arms.
+- Next: map runtime slots to joints - find the code that builds the array (watch a slot from
+  launch), or an unattended sweep setting one slot per run and capturing a frame.
