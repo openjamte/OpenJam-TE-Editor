@@ -182,7 +182,7 @@ bind matrices, row-vector convention).
 - Test launches: start the game through a .cmd (PowerShell Start-Process split the save path
   at the space in the user folder's name) and give it a copy of the saves.
 
-### In-game camera, continued (27 Nov) - free camera renders; hand-back not solved
+### In-game camera, continued (27 Nov) - free camera works, including hand-back
 
 - Camera shader parameters: table pointer at 0x82BCFBF0; entries point at parameters whose
   current value is at +76: +0xDC projection, +0xE0 view (row-vector; eye = -t R^T), +0xE8 eye
@@ -198,3 +198,10 @@ bind matrices, row-vector convention).
   renderer+656 or the camera object itself - carries the view on). Next: find the camera
   update that writes the view parameter in gameplay (none seen in a 2 s watch apart from
   the sub-pass, so it may write through renderer+656 or another path).
+
+- Hand-back solved: the game writes its live camera into the view parameter every frame (it
+  was never frozen). The earlier "stuck" results came from the test harness only processing
+  scripted shots while the hook saw the game's camera. The hook now reads the game's live
+  camera from the parameter before overwriting it. Field of view: written into +0xDC.
+- Arena coverage: only what the broadcast camera sees is built - looking towards the
+  broadcast side, or from behind the near sideline, shows black; the ends are dimly lit.
