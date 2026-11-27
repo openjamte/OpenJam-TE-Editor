@@ -77,9 +77,10 @@ new GLTFLoader().parse(bytes.buffer, "", gltf => {
     // the quad's coordinates are offsets from the head in rest-pose (world-aligned) axes:
     // y up, z forward. Undo the bone's rest rotation to get its centre in the bone's frame.
     head.geometry.computeBoundingBox();
-    // (lowered 0.6: by the data the chin lands ~0.7 above the top of the body mesh's neck,
-    // which shows as a gap from most angles here - a viewer-only adjustment)
-    sprite.userData.centre = head.geometry.boundingBox.getCenter(new THREE.Vector3()).add(new THREE.Vector3(0, -0.6, 0)).applyMatrix3(inv);
+    // viewer-only placement: by the data the chin lands ~0.7 above the top of the neck mesh
+    const ctr = head.geometry.boundingBox.getCenter(new THREE.Vector3());
+    ctr.z = 0; ctr.y -= 0.3;   // centred over the neck (the quad itself sits 0.54 forward), a little lower
+    sprite.userData.centre = ctr.applyMatrix3(inv);
   }
   const ballMesh = new THREE.Mesh(new THREE.SphereGeometry(0.5, 32, 16), new THREE.MeshStandardMaterial({ color: 0xe8661c, roughness: 0.6 }));
   ballMesh.castShadow = true; scene.add(ballMesh); ballMesh.visible = !!ball;
