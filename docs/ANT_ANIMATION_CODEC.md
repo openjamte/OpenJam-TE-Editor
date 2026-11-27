@@ -166,3 +166,18 @@ bind matrices, row-vector convention).
   exported clips as animations; `player_viewer_html.py` makes a self-contained WebGL page
   (three.js inlined via an import map of data: URLs) with follow / free-fly / first-person
   cameras.
+
+## In-game camera - notes so far (27 Nov, not solved yet)
+
+- Render side: per-draw records in a ring in physical memory (around 0x82BCxxxx, 0x290 apart)
+  hold the camera view matrix (row-vector, +0x000), the object's world matrix (+0x140) and the
+  camera eye (+0x270). In a match the default camera sits at height 26.25, ~89 back from the
+  centre, slides sideways with the play, pitched ~13 deg down, no roll.
+- The instant-replay recording stores the camera every frame (unaligned records ~0x4600 apart,
+  around 0xB1F0xxxx).
+- Not found yet: the live camera object. Its eye position isn't stored as such (exact and
+  approximate searches only hit the render ring and the replay buffer), so it's probably a
+  target + offset / angles. Dead ends: 0x8280AF58 (render pass setup; copies a view from
+  renderer+656), 0x82759880 (vector helper).
+- Test launches: start the game through a .cmd (PowerShell Start-Process split the save path
+  at the space in the user folder's name) and give it a copy of the saves.
