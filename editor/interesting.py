@@ -53,6 +53,16 @@ PICKS = [
     ("Ball & physics", "Floor bounciness", 0x2D26E0, "f32", "try 0.2 for a dead floor"),
     ("Ball & physics", "Backboard bounciness", 0x2DCD7C, "f32", ""),
     ("Ball & physics", "Player body bounciness", 0x2DBAE4, "f32", ""),
+    # --- comeback assist (rubber banding) -------------------------------------
+    # ShotTuner - Classic's PointDiffFunctions curve: score gap -10..+10 -> a shot-chance change
+    # between these two ends (no change within 3 points, the full amount at 10). 0 and 0 = off.
+    ("Comeback assist", "Shot bonus when trailing by 10+", 0x2C5564, "f32", "0.1 = +10% (stock). 0 = off; 0.3 = strong"),
+    ("Comeback assist", "Shot change when leading by 10+", 0x2C5560, "f32", "-0.1 = -10% (stock). 0 = off; -0.3 = strong"),
+    ("Comeback assist", "CPU adaptive AI (Classic)", 0x18E48, "bool", "255 = on (stock), 0 = off"),
+    ("Comeback assist", "CPU adaptive AI (Passive)", 0x1EC6C, "bool", "255 = on (stock), 0 = off"),
+    ("Comeback assist", "CPU adaptive AI (Domination)", 0x2D44C, "bool", "255 = on (stock), 0 = off"),
+    ("Ball & physics", "Ball radius (half court)", 0x4AB58, "f32", "TuneableCourtData; collision size only, not the look"),
+    ("Ball & physics", "Ball radius (full court)", 0x2A7B40, "f32", "TuneableCourtData; collision size only, not the look"),
     # --- power-ups -------------------------------------------------------------
     ("Power-ups", "Shrink power-up size", 0x2BD2B4, "f32", "0.35 = shrinks to about a third"),
     ("Power-ups", "Shrink power-up dribble bonus", 0x2BCFCC, "f32", ""),
