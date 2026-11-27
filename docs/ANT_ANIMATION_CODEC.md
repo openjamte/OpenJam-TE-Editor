@@ -206,7 +206,7 @@ bind matrices, row-vector convention).
 - Arena coverage: only what the broadcast camera sees is built - looking towards the
   broadcast side, or from behind the near sideline, shows black; the ends are dimly lit.
 
-## Body-part scaling (27 Nov) - works, slot names not mapped yet
+## Body-part scaling (27 Nov) - works; in the F10 panel
 
 - Every rig joint has a scale default (88 `<joint>.s` in DefaultVector3Values); no clip animates
   them. At runtime the defaults live in an array of 16-byte vec4 entries (found by the bytes of
@@ -220,3 +220,11 @@ bind matrices, row-vector convention).
   hand; +0xC0 with +0x200 1.7 -> shorts stretch to the ankles; +0x100 with +0x240 2.0 -> huge arms.
 - Next: map runtime slots to joints - find the code that builds the array (watch a slot from
   launch), or an unattended sweep setting one slot per run and capturing a frame.
+
+- Slot map found: the rig set-up sub_82307BF0(this, index, name, value in v1) interns the DOF
+  name in a string pool (sub_823067E0, returns the name's offset), stores it at
+  (*(this+60))[index] and the value at (*(this+64))[index*16]. The player rig object holds 177
+  defaults (e.g. HipsRig.Hips.t = 43, StaticRig.LeftFoot.s = 49, StaticRig.LeftHand.s = 85).
+  Hooked in the OpenJam build: F10 > Body parts (feet, hands, forearms and upper arms via the
+  _Scale joints, shins, thighs, neck, chest, whole player); NBAJAM_BODY applies at start-up.
+  Feet 2x = big shoes, confirmed in game.
