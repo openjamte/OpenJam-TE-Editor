@@ -71,8 +71,20 @@ first. See also ANT_ANIMATION_CODEC.md (animation data, camera parameters, body 
   baselines about x = +-47, sidelines z = +-25. Standing hips ~4.4 up; dunks take hips to 10-18.
 - Dunk detection used by the dunk cam: hips above 10.5 within 14 of a rim; highest and nearest
   wins (defenders jump too).
-- Photo heads are cards the game turns to face *its* camera, so from other angles (above the
-  rim, top down) they're seen edge-on.
+- Photo heads (and sprites such as cheerleaders) are cards the game turns to face the camera
+  while it builds the frame, from the camera parameters. Overriding the view only at render
+  passes left them facing the game's camera (edge-on from above). Fixed by also writing our
+  camera at the end of sub_823F1888 (0x823F1A2C, r27 = parameter table), the game's "set view":
+  it stores View (+0xE0), works out gCameraPos (+0xE8, via sub_823F1810) and tViewProjection
+  (+0xEC). Projection is set by sub_823F1690.
+
+## Camera parameters by name
+
+Parameter table at *(0x82BCFBF0); each entry -> parameter object, name string at +0x24,
+current value at *(param+76): +0xDC Projection, +0xE0 View, +0xE4 World, +0xE8 gCameraPos,
++0xEC tViewProjection, +0xF0 tWorld. From +0x100 on: parameter blocks (+0x44 name):
+xform_camera, camera, xform_world, skinning, misc, material, xform, ..., shadow, lighting,
+reflection, particle, jerseyblendshape.
 
 ## Rubber banding
 
