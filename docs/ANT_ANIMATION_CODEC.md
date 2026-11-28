@@ -228,3 +228,5 @@ bind matrices, row-vector convention).
   Hooked in the OpenJam build: F10 > Body parts (feet, hands, forearms and upper arms via the
   _Scale joints, shins, thighs, neck, chest, whole player); NBAJAM_BODY applies at start-up.
   Feet 2x = big shoes, confirmed in game.
+
+More runtime findings (players, P1, court, cameras, test harness): RUNTIME_FINDINGS.md.

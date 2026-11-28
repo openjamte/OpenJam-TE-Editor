@@ -1,0 +1,112 @@
+# The running game - what is known (OpenJam build, Nov 2026)
+
+Findings about NBA JAM: On Fire Edition's memory and behaviour while it runs, gathered while
+building the OpenJam overlay (F10 panel) and the editor. Addresses are guest (Xbox 360)
+addresses; host address = guest + 0x100000000 in the OpenJam process. Floats are big-endian.
+Things marked *observed* were seen in every test but aren't understood; expect them to break
+first. See also ANT_ANIMATION_CODEC.md (animation data, camera parameters, body scale slots).
+
+## Players
+
+### Two kinds of player-class objects (vtable 0x8214DD00; reflections 0x8214E1C0)
+
+- **Named objects** (render objects): built by routine 0x82817B10; OpenJam hooks its last
+  instruction 0x82817B78 (r31 = object) to collect them. +0xD8 -> ATTRIBDB player record
+  (record +0x3C -> name string, +0x40 PlayerId); +0x104 head scale (float, read every frame);
+  +0x108 Big Head flag. One per on-court player plus one reflection each (floor reflection,
+  vtable 0x8214E1C0). Duplicated players get their own objects, so head size is per object,
+  not per name.
+- **Bodies**: four more objects of the same class with no record name, allocated as a block of
+  0xEE0 each, just below or just above the named objects (it varies between matches). They hold
+  the live world position.
+- The game creates these once per session and reuses them across matches.
+- Player names from records can be wrong with the Legends roster (Aldridge's says "kobe_bryant").
+
+### Position
+
+- Each body holds two world points: the **hips** (x y z) and, 16 bytes on, a point higher up the
+  body (chest, ~2.7 above). The same hips are repeated 0x630 bytes earlier.
+- The offset moves between matches: +0x840, +0x950 and +0xE70 have all been seen. Found at
+  runtime by shape (camera.cpp FindHips): y 1..10, chest 0.8..6 higher, copy at -0x630.
+- Named objects' copy of that field is no guide to which body is which (it matched a different
+  player's body in one roster, the same player's in another).
+- Body order vs named order differs between matches (shifted by one in Mavericks-Heat, equal in
+  Mavericks(Champ)-Blazers): don't map names to bodies by address order.
+- No world orientation was found in bodies (no unit vectors, angles or quaternions that follow
+  the direction of travel). The hips->chest lean points forward normally but backwards while a
+  player holds the ball (they lean back).
+
+### Who is P1 (the human's player) - from the HUD
+
+- 0x7060BD7C: a byte in the HUD's P1-marker draw table (entries 0x60 apart, full of 0xBEBEBEBE
+  filler): 4 x the HUD slot P1 controls (0 = first slot, 4 = second). Same address in every match
+  tested; only the two human-side slots seen.
+- 0x7060D040 (slot 0) and 0x7060D8E0 (slot 1): that HUD slot's court position (x, then z 8 bytes
+  on). P1's body = the body standing there. Confirmed with top-down screenshots (the game's P1
+  ring under the followed player) across three human pairings: Kidd/Nowitzki, Champ/Nowitzki,
+  Gordon/Prince, with passing every 4 s.
+- Neither the bodies nor the named objects hold a per-player "controlled" flag (searched byte by
+  byte against the HUD flag over 17-21 switches).
+- game_IsAiControlled is a BoolAsset (runtime object 0xBFA99160) used by rebound transitions;
+  it doesn't store per-player values.
+
+### Live poses (body scaling)
+
+- Per-player pose blocks: joints in rig order, 16-byte slots (rotation quat, translation,
+  scale), block stride 0x16C0. Animation overwrites only animated channels, so scale writes
+  stick. Offsets from LeftFoot.t: Hips -144, LeftUpLeg -96, LeftLeg -48, LeftFoot 0,
+  LeftToeBase 48, RightUpLeg 192, RightLeg 240, RightFoot 288, Spine3 624, Neck 720, Head 768,
+  LeftHand 1008, LeftForeArm_Scale 2112, LeftArm_Scale 2208, RightHand 2400,
+  RightForeArm_Scale 3504, RightArm_Scale 3600. Scale = .t + 16.
+- Found by the y/z bytes of the rig defaults' LeftFoot.t / RightFoot.t plus a unit quaternion in
+  the slot before (body_scale.cpp ScanPoses).
+- Foot joint axes (rest pose): local x runs down the shoe to the toe (toe at +0.87 x), z across,
+  y mostly down through the heel; the bone is tilted 34 degrees. The ankle stands 0.65 above the
+  floor. Big feet: length (x) at half the extra, shins at a third, ankle offset (LeftFoot.t x)
+  shortened by 0.65 x (0.31 (sx-1) + 0.69 (sy-1)) so soles stay on the floor.
+
+## Court
+
+- Long axis x; hoops at x = +-39.9, z = 0; rims 13.4 up (10 ft, ~1.34 units/ft); floor y = 0;
+  baselines about x = +-47, sidelines z = +-25. Standing hips ~4.4 up; dunks take hips to 10-18.
+- Dunk detection used by the dunk cam: hips above 10.5 within 14 of a rim; highest and nearest
+  wins (defenders jump too).
+- Photo heads are cards the game turns to face *its* camera, so from other angles (above the
+  rim, top down) they're seen edge-on.
+
+## Rubber banding
+
+- ShotTuner - Classic PointDiffFunctions: a Bezier over score gap -10..+10 giving a shot-chance
+  change between AxisY_Min/Max (+-0.1 stock). Editor picks: 0x2C5564 (trailing by 10+, 0.1) and
+  0x2C5560 (leading by 10+, -0.1); CPU adaptive AI booleans 0x18E48 / 0x1EC6C / 0x2D44C (Classic,
+  Passive, Domination). Edits apply at game start.
+- At runtime the curve is copied to a heap object: P = pointer to the samples, axes at P+20 /
+  P+28, Ymin P+36, Ymax P+44 (the file layout differs - patching the file bytes in memory does
+  nothing).
+
+## Input
+
+- sub_8299C658 reads the pad twice: the first copy at r1+96 is used for triggers and sticks, the
+  second at r1+208 for buttons. XINPUT_STATE: packet @0, buttons @4, LT @6, RT @7, LX @8, LY @10.
+  The game ignores a state whose packet number hasn't changed.
+- Passing (A on offence) moves P1 to the receiver: the quickest way to switch P1 in tests.
+
+## Test harness notes (OpenJam)
+
+- Scripted input: NBAJAM_INPUT_SCRIPT="delay_ms:BUTTON;..." (START, A, B, X, Y, UP/DOWN/LEFT/RIGHT,
+  LB/RB, LSL/LSR/LSU/LSD for the left stick), NBAJAM_INPUT_HOLD. The stock script
+  `8000:START;3000:START x5;2500:A x4;2500:START;2500:A;2500:A;2500:START;3000:A x6` reaches
+  Mavericks vs Heat at about 90 s.
+- Team select is the screen before the 4th A (D-pad moves the team cursor); on the next screen
+  the left stick up/down swaps the player in a slot (Kidd -> Champ).
+- Screenshots: NBAJAM_CAPTURE_PATH (with %d) + NBAJAM_CAPTURE_AFTER_MS list; 3840x2160 PPM,
+  25 MB each - convert and delete as they come.
+- Camera test views: NBAJAM_CAMERA_SHOTS ("ms:fp:N", "ms:behind:N", "ms:view:N", N = -1 for P1),
+  NBAJAM_CAMERA_TOP=1 (straight down on the followed player), NBAJAM_CAMERA_FEET=1 (low side view),
+  NBAJAM_CAMERA_DUNK=1, NBAJAM_BODY="Big=2.2", NBAJAM_FOOT_SHAPE="wx,wy,wz".
+- The "stuck" watchdog (no frame for 45 s, or nothing pressed for 20 s) restarts the game as a
+  NEW process: tests must stop that one too, by its own PID - never every nbajam_ofe.
+- Overlay code runs on the render thread: one VirtualQuery per guest address made a 0x40000
+  search take ~6 s and stalled drawing (and tripped the watchdog). Cache regions.
+- HUD P1 from a screenshot: blue-bar mean (B-R) at y 0.125-0.137 of the frame, slot 0 bar x
+  0.09-0.19, slot 1 bar x 0.25-0.36, threshold 20.

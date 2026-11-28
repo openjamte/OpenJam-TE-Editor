@@ -22,7 +22,7 @@ PAGE = r"""<!DOCTYPE html>
 </style></head><body>
 <div id="bar"><select id="clip"></select><button id="play">Pause</button><button id="mode">Stick figure</button>
 <input id="scrub" type="range" min="0" value="0">
-<select id="speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option></select>
+<select id="head"></select><select id="speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option></select>
 <span id="info"></span></div>
 <canvas id="c"></canvas>
 <script>
@@ -52,6 +52,36 @@ function proj(p){ const s = Math.min(cv.width, cv.height) * 0.8 / clip.ext;
   const cy=Math.cos(yaw), sy=Math.sin(yaw), cp=Math.cos(pitch), sp=Math.sin(pitch);
   [x, z] = [x*cy + z*sy, -x*sy + z*cy]; [y, z] = [y*cp - z*sp, y*sp + z*cp];
   return [cv.width/2 + x*s, cv.height*0.55 - y*s, z]; }
+
+// photo heads, as in the game: a flat card facing the camera, its photo picked by angle
+const HEADS = __HEADS__;
+let headImg = null;
+const hsel = document.getElementById("head");
+hsel.add(new Option("No head", "-1")); HEADS.forEach((h, i) => hsel.add(new Option(h.name, i)));
+function setHead(i){ if (i < 0) { headImg = null; return; } const im = new Image(); im.src = HEADS[i].src; headImg = im; }
+hsel.value = HEADS.length ? "0" : "-1"; setHead(+hsel.value); hsel.onchange = () => setHead(+hsel.value);
+// world-space direction towards the viewer (proj's depth axis)
+function towardViewer(){ const cy=Math.cos(yaw), sy=Math.sin(yaw), cp=Math.cos(pitch), sp=Math.sin(pitch); return [-sy*cp, sp, cy*cp]; }
+function headSprite(f){   // [depth, draw] or null
+  const n = clip.names, h = n.indexOf("Head"), k = n.indexOf("Neck"), la = n.indexOf("LeftArm"), ra = n.indexOf("RightArm");
+  if (!headImg || !headImg.complete || !headImg.naturalWidth || h < 0 || clip.hoop) return null;
+  if (clip.L === undefined) clip.L = unitLength();
+  const U = clip.L / 1.82, H = f[h];         // rig units: thigh 1.82, card 3.5 wide, centre 1.57 up the head
+  let up = [0, 1, 0];
+  if (k >= 0) { const d = [H[0]-f[k][0], H[1]-f[k][1], H[2]-f[k][2]], l = Math.hypot(d[0], d[1], d[2]); if (l > 1e-3) up = d.map(v => v / l); }
+  const C = [H[0] + up[0]*1.57*U, H[1] + up[1]*1.57*U, H[2] + up[2]*1.57*U];
+  let col = 2, row = 0, mirror = false;      // front, smiling
+  if (la >= 0 && ra >= 0) {
+    const lx = f[la][0]-f[ra][0], lz = f[la][2]-f[ra][2], fwd = [-lz, 0, lx], rgt = [-lx, 0, -lz], c = towardViewer();
+    const ang = Math.atan2(c[0]*rgt[0] + c[2]*rgt[2], c[0]*fwd[0] + c[2]*fwd[2]) * 180 / Math.PI;
+    if (Math.abs(ang) > 125) { col = 2; row = 1; }                       // back of the head
+    else if (Math.abs(ang) > 55) { col = 1; row = 1; mirror = ang < 0; } // profile
+  }
+  const P = proj(C), s = Math.min(cv.width, cv.height) * 0.8 / clip.ext, sz = 3.5 * U * s;
+  const cw = headImg.naturalWidth / 4, ch = headImg.naturalHeight / 2;
+  return [P[2] + 0.54 * U, () => { g.save(); g.translate(P[0], P[1]); if (mirror) g.scale(-1, 1);
+    g.drawImage(headImg, col*cw, row*ch, cw, ch, -sz/2, -sz/2, sz, sz); g.restore(); }];
+}
 
 let solid = true;
 document.getElementById("mode").onclick = e => { solid = !solid; e.target.textContent = solid ? "Stick figure" : "Mannequin"; };
@@ -88,11 +118,16 @@ function drawSolid(f) {
   g.lineCap = "round"; g.strokeStyle = "rgba(0,0,0,0.22)";
   for (const [i, p] of clip.bones) { const r = part(clip.names[i])[0] * L * s, A = proj(fl(f[p])), B = proj(fl(f[i]));
     g.lineWidth = 2 * r; g.beginPath(); g.moveTo(A[0], A[1]); g.lineTo(B[0], B[1]); g.stroke(); }
-  for (const [i, p] of clip.bones) { const A = proj(f[p]), B = proj(f[i]); items.push([(A[2] + B[2]) / 2, A, B, part(clip.names[i])]); }
+  const hd = headSprite(f);
+  for (const [i, p] of clip.bones) { if (hd && clip.names[i] === "Head_End") continue;
+    const A = proj(f[p]), B = proj(f[i]); items.push([(A[2] + B[2]) / 2, A, B, part(clip.names[i])]); }
+  if (hd) items.push([hd[0], null, null, null, false, hd[1]]);
   if (clip.ball >= 0) { const C = proj(f[clip.ball]); items.push([C[2], C, C, [0.27, [235, 110, 30]], true]);
     const S = proj(fl(f[clip.ball])); g.fillStyle = "rgba(0,0,0,0.22)"; g.beginPath(); g.arc(S[0], S[1], 0.27 * L * s, 0, 7); g.fill(); }
   items.sort((a, b) => a[0] - b[0]);
-  for (const [, A, B, [rf, col], ball] of items) {
+  for (const [, A, B, pc, ball, sprite] of items) {
+    if (sprite) { sprite(); continue; }
+    const [rf, col] = pc;
     const r = Math.max(1.5, rf * L * s), dx = B[0] - A[0], dy = B[1] - A[1], len = Math.hypot(dx, dy);
     if (ball || len < 0.5) {   // a sphere
       const gr = g.createRadialGradient(A[0] - r * 0.35, A[1] - r * 0.4, r * 0.1, A[0], A[1], r);
@@ -141,7 +176,9 @@ function draw(){
   g.lineCap = "round";
   for (const [, A, B, side] of segs){ g.strokeStyle = side==1 ? "#4a7dff" : side==2 ? "#ff5050" : "#e6e6e6";
     g.lineWidth = 5; g.beginPath(); g.moveTo(A[0], A[1]); g.lineTo(B[0], B[1]); g.stroke(); }
-  if (clip.head >= 0){ const H = proj(f[clip.head]), r = clip.ext * 0.035 * Math.min(cv.width, cv.height) * 0.8 / clip.ext;
+  const hd = headSprite(f);
+  if (hd) hd[1]();
+  else if (clip.head >= 0){ const H = proj(f[clip.head]), r = clip.ext * 0.035 * Math.min(cv.width, cv.height) * 0.8 / clip.ext;
     g.strokeStyle = "#e6e6e6"; g.lineWidth = 3; g.beginPath(); g.arc(H[0], H[1] - r*0.2, r, 0, 7); g.stroke(); }
   if (clip.ball >= 0){ const B = proj(f[clip.ball]), r = 0.6 * Math.min(cv.width, cv.height) * 0.8 / clip.ext;
     g.fillStyle = "#ff8c1a"; g.beginPath(); g.arc(B[0], B[1], Math.max(r, 4), 0, 7); g.fill(); }
@@ -175,10 +212,54 @@ def bake(path):
     return {"name": os.path.basename(path)[:-4], "bones": bones, "head": head, "ball": ball, "names": names, "frames": out}
 
 
+# Photo heads offered in the page (the game's head atlases: 4 x 2 photos each). Game content:
+# the pages stay local.
+HEADS = ["KOBE_BRYANT", "LEBRON_JAMES", "DWAYNE_WADE", "DIRK_NOWITZKI", "JASON_KIDD", "SHAQUILLE_ONEAL",
+         "KEVIN_DURANT", "STEPHEN_CURRY", "TIM_DUNCAN", "MAGIC_JOHNSON", "LARRY_BIRD", "JULIUS_ERVING",
+         "PATRICK_EWING", "SCOTTIE_PIPPEN", "DWIGHT_HOWARD", "CARMELO_ANTHONY", "CHRIS_PAUL", "DERRICK_ROSE",
+         "BLAKE_GRIFFIN", "YAO_MING", "BEN_GORDON", "TAYSHAUN_PRINCE", "MASCOT_DAL", "BARACK_OBAMA"]
+
+
+def heads_data():
+    import base64
+    import io
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "editor"))
+    import player_model as pm
+    import textures
+    parts, out = pm.Parts(), []
+    for who in HEADS:
+        try:
+            im = textures.to_image(parts.raw("%s_HOME_HEAD_DIF" % who)).convert("RGBA")
+        except Exception as e:  # noqa: BLE001
+            print("no head for %s: %s" % (who, e))
+            continue
+        im = im.resize((im.width // 2, im.height // 2))
+        buf = io.BytesIO()
+        im.save(buf, "WEBP", quality=82)
+        out.append({"name": who.replace("_", " ").title(), "src": "data:image/webp;base64," + base64.b64encode(buf.getvalue()).decode()})
+    return out
+
+
+def write(out, clips_json, heads):
+    page = PAGE.replace("__HEADS__", json.dumps(heads, separators=(",", ":"))).replace("__DATA__", clips_json)
+    open(out, "w", encoding="utf-8").write(page)
+
+
 def main():
+    # python bvh_player_html.py --rewrap PAGE.html [...]: rebuild existing pages with this page
+    # code (keeps their baked clips)
+    if sys.argv[1] == "--rewrap":
+        heads = heads_data()
+        for path in sys.argv[2:]:
+            text = open(path, encoding="utf-8").read()
+            a = text.index("const CLIPS = ") + len("const CLIPS = ")
+            b = text.index(";" + chr(10) + "const cv", a)
+            write(path, text[a:b], heads)
+            print("rewrapped %s" % path)
+        return
     out, paths = sys.argv[1], sys.argv[2:]
     clips = [bake(p) for p in sorted(paths)]
-    open(out, "w", encoding="utf-8").write(PAGE.replace("__DATA__", json.dumps(clips, separators=(",", ":"))))
+    write(out, json.dumps(clips, separators=(",", ":")), heads_data())
     print("wrote %s: %d clips" % (out, len(clips)))
 
 
