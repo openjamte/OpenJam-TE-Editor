@@ -65,6 +65,22 @@ first. See also ANT_ANIMATION_CODEC.md (animation data, camera parameters, body 
   floor. Big feet: length (x) at half the extra, shins at a third, ankle offset (LeftFoot.t x)
   shortened by 0.65 x (0.31 (sx-1) + 0.69 (sy-1)) so soles stay on the floor.
 
+### Finding players from outside the game (the editor's old "Live..." panel)
+
+editor/live.py + live_panel.py, kept but no longer on the editor's toolbar (the F10 panel in the
+custom build does the same from inside). Works with any OpenJam build, no hooks:
+- Open the process (ReadProcessMemory/WriteProcessMemory); guest memory is at host
+  0x100000000 + guest address. Host 0x1A0000000-0x220000000 shows the same 512 MB four times
+  (scan one copy: live.one_copy).
+- Locate the loaded ATTRIBDB (live.locate): the game rewrites pointers inside it on load, so
+  short fragments from across the file vote for where its copy starts.
+- From it, each player model record's address (HeadScale sits at record +0x48), as the guest
+  pointers that can refer to it (mirrors 0x80000000, 0xA0000000, 0xC0000000, 0xE0000000).
+- Scan memory for words equal to the player class 0x8214DD00 or reflection class 0x8214E1C0
+  whose +0xD8 is one of those record pointers: those are the players on court, named by their
+  record. Head scale at +0x104 (written live), Big Head flag +0x108; the Big Head multiplier
+  is the .rdata float at 0x8214CD70 (1.6).
+
 ## Court
 
 - Long axis x; hoops at x = +-39.9, z = 0; rims 13.4 up (10 ft, ~1.34 units/ft); floor y = 0;

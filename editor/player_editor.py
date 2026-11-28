@@ -9,6 +9,7 @@ attribdb_big.ast.original. "Restore original" puts that file back.
 """
 import glob
 import os
+import re
 import shutil
 import struct
 import sys
@@ -343,30 +344,53 @@ class Roster:
             shutil.copy2(backup, self.path)
 
 
+INT_RE = re.compile(r"-?\d+")
+
+
+def step_value(var, delta, commit):
+    """The +/- buttons: whole numbers only (anything else is left alone)."""
+    v = var.get().strip()
+    if INT_RE.fullmatch(v):
+        var.set(str(int(v) + delta))
+        commit()
+
+
+def plus_minus(parent, var, commit):
+    """A small frame with - and + buttons for a whole-number box."""
+    f = ttk.Frame(parent)
+    ttk.Button(f, text="\u2212", width=2, command=lambda: step_value(var, -1, commit)).pack(side="left")
+    ttk.Button(f, text="+", width=2, command=lambda: step_value(var, 1, commit)).pack(side="left")
+    return f
+
+
 class FieldGrid(ttk.Frame):
     """Label + entry rows bound to a getter/setter; commits on Enter or leaving the box."""
 
     def __init__(self, parent, fields, columns=2, widths=None, choices=None):
         super().__init__(parent)
-        self.vars, self.widgets, self.fields = {}, {}, fields
+        self.vars, self.widgets, self.fields, self.steppers = {}, {}, fields, {}
         self.on_change = None
         choices = choices or {}
         per = (len(fields) + columns - 1) // columns
         for i, f in enumerate(fields):
             c, r = divmod(i, per)
-            ttk.Label(self, text=f.replace("_", " ")).grid(row=r, column=c * 3, sticky="w", padx=(0 if c == 0 else 14, 4))
+            ttk.Label(self, text=f.replace("_", " ")).grid(row=r, column=c * 4, sticky="w", padx=(0 if c == 0 else 14, 4))
             v = tk.StringVar()
             if f in choices:
                 w = ttk.Combobox(self, textvariable=v, width=(widths or {}).get(f, 22), state="readonly")
                 w.bind("<<ComboboxSelected>>", lambda e, f=f: self.commit(f))
             else:
-                w = ttk.Entry(self, textvariable=v, width=(widths or {}).get(f, 14))
+                box = ttk.Frame(self)
+                w = ttk.Entry(box, textvariable=v, width=(widths or {}).get(f, 14))
+                w.pack(side="left")
                 w.bind("<Return>", lambda e, f=f: self.commit(f))
                 w.bind("<FocusOut>", lambda e, f=f: self.commit(f))
-            w.grid(row=r, column=c * 3 + 1, sticky="w", pady=1)
+                pm = plus_minus(box, v, lambda f=f: self.commit(f))
+                self.steppers[f] = pm
+            (w if f in choices else box).grid(row=r, column=c * 4 + 1, sticky="w", pady=1)
             if f in HELP:
                 tip = ttk.Label(self, text=HELP[f], foreground="#888")
-                tip.grid(row=r, column=c * 3 + 2, sticky="w")
+                tip.grid(row=r, column=c * 4 + 2, sticky="w")
             self.vars[f], self.widgets[f] = v, w
         self.loading = False
 
@@ -374,6 +398,12 @@ class FieldGrid(ttk.Frame):
         self.loading = True
         for f, v in self.vars.items():
             v.set(values.get(f, ""))
+            pm = self.steppers.get(f)
+            if pm is not None:   # +/- only next to whole numbers
+                if INT_RE.fullmatch(str(values.get(f, "")).strip()):
+                    pm.pack(side="left", padx=(2, 0))
+                else:
+                    pm.pack_forget()
         self.loading = False
 
     def commit(self, f):
@@ -385,11 +415,12 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("NBA JAM OFE Editor")
-        # A normal window covering most of the screen (not maximised), centred.
+        # A normal window, centred: most of a small screen, at most 1360 x 860 on a big one (the
+        # tabs scroll when there's more than fits).
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
-        w, h = max(900, int(sw * 0.75)), max(500, int(sh * 0.8))
+        w, h = min(1360, max(800, int(sw * 0.75))), min(860, max(480, int(sh * 0.8)))
         self.geometry("%dx%d+%d+%d" % (w, h, (sw - w) // 2, max(0, (sh - h) // 2 - 20)))
-        self.minsize(900, 500)
+        self.minsize(760, 440)
         self.model = self.roster = None
         self.tlist = targets()
 
@@ -401,7 +432,9 @@ class App(tk.Tk):
         self.target.bind("<<ComboboxSelected>>", lambda e: self.load())
         ttk.Button(top, text="Textures...", command=self.open_textures).pack(side="right")
         ttk.Button(top, text="Patches...", command=self.open_patches).pack(side="right", padx=6)
-        ttk.Button(top, text="Live...", command=self.open_live).pack(side="right")
+        # "Live..." (live_panel.py: head size / animation / Big Head in the running game from
+        # outside) is off: the custom build's F10 panel does all of it and more. The code stays;
+        # docs/RUNTIME_FINDINGS.md "Finding players from outside the game" says how it works.
 
         # Packed before the tabs and at the bottom, so it is always visible.
         bottom = ttk.Frame(self, padding=8)
@@ -419,6 +452,7 @@ class App(tk.Tk):
         self.build_rules(ttk.Frame(self.nb, padding=6))
         self.build_advanced(ttk.Frame(self.nb, padding=6))
         self.build_dunks(ttk.Frame(self.nb, padding=6))
+        self.build_mods(self.scroll_tab("Modifications"))
         self.protocol("WM_DELETE_WINDOW", self.quit_app)
 
     def scroll_tab(self, title):
@@ -510,6 +544,17 @@ class App(tk.Tk):
                 self.wear[(c, slot)] = cb
         ttk.Label(wf, text="Pick any texture used in that slot by any player, or type a name.",
                   foreground="#888").grid(row=5, column=0, columnspan=5, sticky="w")
+        # the pictures themselves (uniform 1): face, jersey, shoes
+        self.pic_frame = ttk.Frame(wf)
+        self.pic_frame.grid(row=6, column=0, columnspan=5, sticky="w", pady=(6, 0))
+        self.pics = {}
+        for i, slot in enumerate(("Head", "Jersey", "Shoes")):
+            cell = ttk.Frame(self.pic_frame)
+            cell.grid(row=0, column=i, padx=(0, 8), sticky="n")
+            lbl = ttk.Label(cell)
+            lbl.pack()
+            ttk.Label(cell, text=slot, foreground="#888").pack()
+            self.pics[slot] = lbl
 
         rf = ttk.LabelFrame(row1, text="Ratings and animations", padding=6)
         rf.pack(side="left", anchor="n", padx=10)
@@ -530,6 +575,7 @@ class App(tk.Tk):
         bar.pack(anchor="w")
         ttk.Button(bar, text="Duplicate into free slot", command=self.duplicate).pack(side="left")
         ttk.Button(bar, text="Remove from roster (hide)", command=self.hide_player).pack(side="left", padx=6)
+        ttk.Button(bar, text="Reset players & teams to stock", command=lambda: self.reset_tab("players")).pack(side="left", padx=6)
         self.slots_lbl = ttk.Label(bar, text="", foreground="#555")
         self.slots_lbl.pack(side="left", padx=6)
 
@@ -615,6 +661,7 @@ class App(tk.Tk):
                 cb["values"] = m.textures_by_slot[slot]
                 cb.set(names[slot])
                 cb.configure(state="normal" if have else "disabled")
+        self.show_pictures()
 
     def change_wear(self, c, slot):
         row, key = self.sel()
@@ -627,9 +674,48 @@ class App(tk.Tk):
         try:
             self.model.pack_set(play, slot, val)
             self.status.config(text="%s uniform %d %s -> %s (not saved)" % (key, c + 1, slot, val))
+            self.show_pictures()
         except ValueError as ex:
             messagebox.showerror("Texture", str(ex))
             self.show_wear(key)
+
+    PIC = 120   # picture size in pixels
+
+    def picture(self, name, head=False):
+        """A texture from the player archive as a Tk image (cached); the face for heads."""
+        cache = self.__dict__.setdefault("_pic_cache", {})
+        key = (name.lower(), head)
+        if key in cache:
+            return cache[key]
+        try:
+            from PIL import ImageTk
+            import textures
+            arch = getattr(self, "_pic_arch", None)
+            if arch is None or arch[0] != self.game_root():
+                from bgfa import Archive
+                a = Archive(os.path.join(self.game_root(), "data", "xenon", "bigs", "ge_player_big.ast"))
+                arch = self._pic_arch = (self.game_root(), a, {e["name"].lower(): e for e in a.entries})
+            e = arch[2].get(name.lower())
+            if e is None:
+                cache[key] = None
+                return None
+            im = textures.to_image(arch[1].read(e)).convert("RGBA")
+            if head:   # 4 x 2 photos; the smiling front one
+                cw, ch = im.width // 4, im.height // 2
+                im = im.crop((2 * cw, 0, 3 * cw, ch))
+            im.thumbnail((self.PIC, self.PIC))
+            cache[key] = ImageTk.PhotoImage(im)
+        except Exception:
+            cache[key] = None
+        return cache[key]
+
+    def show_pictures(self):
+        packs = getattr(self, "cur_packs", [])
+        for slot, lbl in self.pics.items():
+            name = self.wear[(0, slot)].get().strip() if packs else ""
+            img = self.picture(name, head=(slot == "Head")) if name else None
+            lbl.configure(image=img or "", text="" if img else "(none)")
+            lbl.image = img
 
     def view_texture(self, c, slot):
         name = self.wear[(c, slot)].get().strip()
@@ -800,24 +886,11 @@ class App(tk.Tk):
         self.mode_pick = ttk.Combobox(top, state="readonly", width=60)
         self.mode_pick.pack(side="left", padx=6)
         self.mode_pick.bind("<<ComboboxSelected>>", lambda e: self.show_rules())
-        self.intro_var = tk.BooleanVar()
-        ttk.Checkbutton(top, text="Skip EA Sports intro video (experimental)", variable=self.intro_var,
-                        command=self.toggle_intro).pack(side="right")
-        self.boot_var = tk.BooleanVar()
-        ttk.Checkbutton(top, text="Skip legal / logo / ESRB screens", variable=self.boot_var,
-                        command=self.toggle_boot).pack(side="right", padx=12)
-        self.anykey_var = tk.BooleanVar()
-        ttk.Checkbutton(top, text="Any button on Press Start", variable=self.anykey_var,
-                        command=self.toggle_anykey).pack(side="right")
-        self.postgame_var = tk.BooleanVar()
-        ttk.Checkbutton(top, text="Faster post-game screens", variable=self.postgame_var,
-                        command=self.toggle_postgame).pack(side="right", padx=12)
-        self.menus_var = tk.BooleanVar()
-        ttk.Checkbutton(top, text="Faster menus", variable=self.menus_var,
-                        command=self.toggle_menus).pack(side="right")
+        ttk.Button(top, text="Reset rules to stock", command=lambda: self.reset_tab("rules")).pack(side="right")
         ttk.Label(tab, text="Default = what a match uses unless you change it in the game menu.  "
                   "Options = choices the menu offers: a list like 2,3,5 or min-max:step like 0-10:1.  "
-                  "Settings EA hid may show odd labels if you put them in the menu.",
+                  "In game menu = the setting shows in the game's own settings screen and can be changed there; "
+                  "unticked, the game always uses the Default. Settings EA hid may show odd labels if you put them in the menu.",
                   foreground="#888", wraplength=1100, justify="left").pack(anchor="w", pady=4)
         holder = ttk.Frame(tab)
         holder.pack(fill="both", expand=True)
@@ -839,24 +912,6 @@ class App(tk.Tk):
         labels = [self.ALL_MODES] + ["%s  (%s)" % (self.ruleset.names.get(f, f[:-4]), f) for f in self.mode_files]
         self.mode_pick["values"] = labels
         self.mode_pick.current(0)
-        fmv = os.path.join(self.game_root(), self.INTRO)
-        self.intro_var.set(bool(glob.glob(os.path.join(fmv, "EASbrand*.vp6.disabled"))))
-        try:
-            self.boot_var.set(fe_tweaks.boot_screen_state(self.game_root()) == "skipped")
-        except Exception:
-            self.boot_var.set(False)
-        try:
-            self.anykey_var.set(fe_tweaks.any_button_state(self.game_root()) == "any")
-        except Exception:
-            self.anykey_var.set(False)
-        try:
-            self.postgame_var.set(fe_tweaks.numbers_state(self.game_root(), fe_tweaks.FAST_POSTGAME) == "on")
-        except Exception:
-            self.postgame_var.set(False)
-        try:
-            self.menus_var.set(fe_tweaks.numbers_state(self.game_root(), fe_tweaks.FAST_MENUS) == "on")
-        except Exception:
-            self.menus_var.set(False)
         self.show_rules()
 
     def show_rules(self):
@@ -882,10 +937,15 @@ class App(tk.Tk):
             ttk.Label(self.rules_frame, text=rules.LABELS.get(t, t)).grid(row=r, column=0, sticky="w", padx=4)
             for c, attr, w in ((1, "default", 8), (2, "range", 26)):
                 v = tk.StringVar(value=a.get(attr, ""))
-                e = ttk.Entry(self.rules_frame, textvariable=v, width=w)
-                e.grid(row=r, column=c, sticky="w", padx=4, pady=1)
+                cell = ttk.Frame(self.rules_frame)
+                cell.grid(row=r, column=c, sticky="w", padx=4, pady=1)
+                e = ttk.Entry(cell, textvariable=v, width=w)
+                e.pack(side="left")
+                commit = (lambda t=t, attr=attr, v=v, f=fname: self.change_rule(f, t, attr, v.get()))
                 for ev in ("<Return>", "<FocusOut>"):
-                    e.bind(ev, lambda _e, t=t, attr=attr, v=v, f=fname: self.change_rule(f, t, attr, v.get()))
+                    e.bind(ev, lambda _e, commit=commit: commit())
+                if attr == "default" and INT_RE.fullmatch(str(a.get(attr, "")).strip()):
+                    plus_minus(cell, v, commit).pack(side="left", padx=(2, 0))
             bv = tk.BooleanVar(value=a["_shown"])
             ttk.Checkbutton(self.rules_frame, variable=bv,
                             command=lambda t=t, bv=bv, f=fname: self.rule_menu(f, t, bv.get())).grid(row=r, column=3)
@@ -967,6 +1027,96 @@ class App(tk.Tk):
                 os.replace(p, p[: -len(".disabled")])
             self.status.config(text="Intro video restored.")
 
+    def build_mods(self, tab):
+        ttk.Label(tab, text="Modifications", font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        ttk.Label(tab, text="Changes to the game's start-up and menus. Each one is applied to the game "
+                  "files as soon as you tick or untick it (no Save needed).", foreground="#888").pack(anchor="w", pady=(0, 8))
+        self.intro_var, self.boot_var, self.anykey_var = tk.BooleanVar(), tk.BooleanVar(), tk.BooleanVar()
+        self.postgame_var, self.menus_var = tk.BooleanVar(), tk.BooleanVar()
+        for var, text, cmd, note in (
+                (self.boot_var, "Skip legal / logo / ESRB screens", self.toggle_boot, "start-up goes straight to Press Start"),
+                (self.intro_var, "Skip EA Sports intro video (experimental)", self.toggle_intro, "untick if the game hangs at start"),
+                (self.anykey_var, "Any button on Press Start", self.toggle_anykey, "not just START"),
+                (self.menus_var, "Faster menus", self.toggle_menus, "screens slide and fade about 2.5x faster"),
+                (self.postgame_var, "Faster post-game screens", self.toggle_postgame, "rewards count up faster, 5 s highlights")):
+            row = ttk.Frame(tab)
+            row.pack(anchor="w", pady=2)
+            ttk.Checkbutton(row, text=text, variable=var, command=cmd).pack(side="left")
+            ttk.Label(row, text="  " + note, foreground="#888").pack(side="left")
+        ttk.Button(tab, text="Reset modifications to stock", command=lambda: self.reset_tab("mods")).pack(anchor="w", pady=10)
+
+    def fill_mods(self):
+        root = self.game_root()
+        fmv = os.path.join(root, self.INTRO)
+        self.intro_var.set(bool(glob.glob(os.path.join(fmv, "EASbrand*.vp6.disabled"))))
+        for var, fn in ((self.boot_var, lambda: fe_tweaks.boot_screen_state(root) == "skipped"),
+                        (self.anykey_var, lambda: fe_tweaks.any_button_state(root) == "any"),
+                        (self.postgame_var, lambda: fe_tweaks.numbers_state(root, fe_tweaks.FAST_POSTGAME) == "on"),
+                        (self.menus_var, lambda: fe_tweaks.numbers_state(root, fe_tweaks.FAST_MENUS) == "on")):
+            try:
+                var.set(fn())
+            except Exception:
+                var.set(False)
+
+    # Which game files each tab changes (paths under the game folder), for "Reset ... to stock".
+    def tab_files(self, which):
+        root = self.game_root()
+        norm = lambda p: os.path.normcase(os.path.abspath(p))
+        if which == "players":    # players and teams: the roster database and the models
+            return {norm(self.roster.path), norm(self.model.ast_path)}
+        if which == "graphics":
+            return {norm(self.model.ast_path)}
+        if which == "gameplay":
+            return {norm(self.ant.path)} if self.ant else set()
+        if which == "rules":
+            return {"dir:" + norm(os.path.join(root, "data", "common", "gamemode"))}
+        if which == "mods":
+            return {"dir:" + norm(os.path.join(root, "data", "xenon", "fe"))}
+        return set()
+
+    def reset_tab(self, which):
+        if not self.model:
+            return
+        import jampatch
+        want = self.tab_files(which)
+        dirs = [w[4:] for w in want if w.startswith("dir:")]
+        changed, _disabled = jampatch.changed_files(self.game_root())
+        pick = [(rel, orig, cur) for rel, orig, cur in changed
+                if os.path.normcase(os.path.abspath(cur)) in want
+                or any(os.path.normcase(os.path.abspath(cur)).startswith(d + os.sep) for d in dirs)]
+        extra = ""
+        if which == "mods" and glob.glob(os.path.join(self.game_root(), self.INTRO, "EASbrand*.vp6.disabled")):
+            extra = " and the intro video"
+        if not pick and not extra:
+            messagebox.showinfo("Reset", "Nothing on this tab differs from the stock game.")
+            return
+        names = {"players": "players and teams (also models on the Graphics tab)", "graphics": "graphics and models "
+                 "(also player models on the Players tab)", "gameplay": "gameplay and animation", "rules": "rules",
+                 "mods": "modifications"}
+        if not messagebox.askyesno("Reset", "Put the stock %s back?\n\n%d file(s)%s. Unsaved changes on this "
+                                   "tab are dropped." % (names[which], len(pick), extra)):
+            return
+        for _rel, original, current in pick:
+            tmp = current + ".new"
+            shutil.copy2(original, tmp)
+            os.replace(tmp, current)
+        if extra:
+            for q in glob.glob(os.path.join(self.game_root(), self.INTRO, "EASbrand*.vp6.disabled")):
+                os.replace(q, q[: -len(".disabled")])
+        # reload what those files feed, keeping other tabs' unsaved edits where they're separate
+        if which in ("players", "graphics"):
+            self.model = Model(self.model.ast_path)
+            self.roster = Roster(self.game_root())
+            self.fill_players()
+            self.fill_advanced()
+        elif which == "gameplay":
+            self.fill_dunks()
+        elif which == "rules":
+            self.fill_rules()
+        elif which == "mods":
+            self.fill_mods()
+        self.status.config(text="Stock %s put back (%d file(s))." % (names[which], len(pick)))
+
     GFX_SHOW = ["\u2605 Interesting picks", "Everything (all categories)"] + ["  " + c for c in attrib_categories.CATEGORIES]
 
     def build_advanced(self, tab):
@@ -978,6 +1128,7 @@ class App(tk.Tk):
         self.adv_view.current(0)
         self.adv_view.pack(side="left", padx=6)
         self.adv_view.bind("<<ComboboxSelected>>", lambda e: self.adv_fill())
+        ttk.Button(top, text="Reset graphics & models to stock", command=lambda: self.reset_tab("graphics")).pack(side="right")
         ttk.Label(tab, text="How the game looks (ATTRIBDB): models, uniforms, courts, crowd, HUD, lighting, colours - "
                   "plus the fire meter. Lists are comma separated; unnamed fields show as #hash. "
                   "Player bodies/jerseys/shoes are easier in the Players tab.", foreground="#888").pack(anchor="w", pady=4)
@@ -1139,6 +1290,7 @@ class App(tk.Tk):
         self.dk_all_height = tk.StringVar(value="1.0")
         ttk.Entry(top, textvariable=self.dk_all_height, width=6).pack(side="left")
         ttk.Button(top, text="Set", command=lambda: self.dk_all("height")).pack(side="left", padx=2)
+        ttk.Button(top, text="Reset gameplay to stock", command=lambda: self.reset_tab("gameplay")).pack(side="right")
         ttk.Label(tab, text="Stock dunk speed is 0.5 (lower = floatier hang time). Height x1.0 = stock arc; "
                   "bigger = higher (experimental). Changes are saved with the main Save button.",
                   foreground="#888").pack(anchor="w", pady=4)
@@ -1216,6 +1368,8 @@ class App(tk.Tk):
         w.grid(row=r, column=1, sticky="w", pady=1)
         for ev in ("<Return>", "<FocusOut>"):
             w.bind(ev, lambda e: commit(var))
+        if values is None and INT_RE.fullmatch(str(value).strip()):
+            plus_minus(self.dk_frame, var, lambda: commit(var)).grid(row=r, column=3, sticky="w", padx=(2, 0))
         if note:
             ttk.Label(self.dk_frame, text=note, foreground="#888").grid(row=r, column=2, sticky="w", padx=6)
         return var
@@ -1240,10 +1394,15 @@ class App(tk.Tk):
                     continue
                 ttk.Label(self.dk_frame, text=label).grid(row=r, column=0, sticky="w", padx=4)
                 var = tk.StringVar(value=a.value(kind, off))
-                e = ttk.Entry(self.dk_frame, textvariable=var, width=10)
-                e.grid(row=r, column=1, sticky="w", padx=4, pady=1)
+                cell = ttk.Frame(self.dk_frame)
+                cell.grid(row=r, column=1, sticky="w", padx=4, pady=1)
+                e = ttk.Entry(cell, textvariable=var, width=10)
+                e.pack(side="left")
+                commit = (lambda kind=kind, off=off, var=var: self.dk_set(lambda: a.set_value(kind, off, var.get()), "value"))
                 for ev in ("<Return>", "<FocusOut>"):
-                    e.bind(ev, lambda _e, kind=kind, off=off, var=var: self.dk_set(lambda: a.set_value(kind, off, var.get()), "value"))
+                    e.bind(ev, lambda _e, commit=commit: commit())
+                if INT_RE.fullmatch(str(var.get()).strip()):
+                    plus_minus(cell, var, commit).pack(side="left", padx=(2, 0))
                 stock = struct.unpack_from(ant_edit.KINDS[kind], a.stock, off)[0]
                 ttk.Label(self.dk_frame, text=("%g" % stock), foreground="#888").grid(row=r, column=2, sticky="w", padx=4)
                 ttk.Label(self.dk_frame, text=note, foreground="#555").grid(row=r, column=3, sticky="w", padx=4)
@@ -1359,6 +1518,7 @@ class App(tk.Tk):
         self.team_grid.on_change = self.change_team
         self.team_players = ttk.Label(right, text="", foreground="#555", wraplength=700, justify="left")
         self.team_players.pack(anchor="w", pady=8)
+        ttk.Button(right, text="Reset players & teams to stock", command=lambda: self.reset_tab("players")).pack(anchor="w")
 
     def team_sel(self):
         s = self.tlistbox.curselection()
@@ -1458,6 +1618,7 @@ class App(tk.Tk):
             self.tlistbox.insert("end", label)
         self.fill_saves()
         self.fill_rules()
+        self.fill_mods()
         self.fill_advanced()
         self.fill_dunks()
         self.slots_lbl.config(text="%d free slots" % len(self.roster.free_slots()))
