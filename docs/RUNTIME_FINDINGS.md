@@ -150,8 +150,20 @@ reflection, particle, jerseyblendshape.
 - Marking Kidd's ratings 21..30 before loading and searching the match's memory found no copy as
   u8/u16/u32/float (only a stack leftover of the first seven at 0x705C1429): the match keeps
   derived values, not the ratings.
+- The in-memory database is not reloaded at match start: an edit to a record before team
+  select is still the only copy at 85 s, so editing memory then = editing the file.
+- The player object (first 24 KB from where it is built, the r31 of the hook at 0x82817B78)
+  holds nothing that follows the ratings: dumps of two normal runs and one with Kidd at
+  all-1/dunk-10 differ in 5 words, none rating-like (an earlier one-run comparison suggested
+  otherwise - it was match-to-match noise). Rating-derived values live somewhere else.
+- Behaviour: four players at all-1 vs all-10 (one run each): Heat 14 vs 22 points by mid 2nd
+  quarter - in the right direction, not yet proof.
+- Objects move between runs (Kidd 0xBA30A400 / A6A0 / B1B0 / B740); the game uses the 0xBA..
+  view, outside tools may show a mirror (0xDA..). Find objects by name, not address.
 - Research tool: NBAJAM_MEM_WATCH="ms|guest-hex|bytes|seconds" (+ NBAJAM_MEM_WATCH_STACKS=1)
-  logs which recompiled functions read a stretch of guest memory (PDB beside the exe).
+  logs which recompiled functions read a stretch of guest memory (PDB beside the exe); also
+  "ms|player:name+hexoff|...", "built:name|hexoff|bytes|secs" (armed at the player's set-up),
+  NBAJAM_MEM_WATCH_WRITES=1 (writes only); NBAJAM_DUMP_PLAYER="name|ms|bytes|path".
 
 ## Test harness notes (OpenJam)
 
