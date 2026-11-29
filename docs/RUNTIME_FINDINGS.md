@@ -144,6 +144,14 @@ reflection, particle, jerseyblendshape.
   match, page-aligned, shared by every player with that build. Overwriting it with another
   build's block lands exactly but breaks rendering in some matches (other players' bodies too):
   something keeps a derived copy. OpenJam has it behind NBAJAM_SWAP_BUILD=1.
+- Body builds by bone (bone space, x along the bone; thin / ripped vs average): upper arms
+  y 0.83/1.07 z 0.91/1.05, forearms y 0.80/1.06 z 0.94/1.12, shins y 0.93 z 0.89 (thin),
+  neck y 0.85 z 0.93 (thin); spine/chest ~1. Builds differ mostly in arm thickness.
+- LEGS GO MISSING (other players too) after: overwriting a build's vertices; changing a
+  player's dunk/shot packages mid-match (even to ones loaded for another player); and any
+  pose write from body_scale (even only the *_Scale arm joints of two players, every 2 s).
+  The F10 BODY sliders make the same writes. Suspect: pose addresses going stale / not being
+  poses between rescans, so writes land in another player's data. Not solved.
 - Jersey numbers: not in the player object (24 KB from where it's built: no 2/41/3/69 as
   ints, floats or digit pairs) and not in the stat store; no digit textures in ge_player_big.
 - The stat store also has PLAYER_HEIGHT (inches), PLAYER_ASSET_ID (= roster id), PLAYER_POSITION,
