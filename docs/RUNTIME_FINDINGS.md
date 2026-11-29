@@ -119,6 +119,40 @@ reflection, particle, jerseyblendshape.
   The game ignores a state whose packet number hasn't changed.
 - Passing (A on offence) moves P1 to the receiver: the quickest way to switch P1 in tests.
 
+## Textures in a match (live player swap)
+
+- A match loads each player's textures once, at tip-off, and draws them from where they were
+  loaded; the player's ATTRIBDB record (+0xD8 on the player object) isn't looked at again, so
+  pointing it at another record changes nothing on screen.
+- Loaded XPR2 textures lose their header (zeroed); the pixels sit on 4 KB pages of their own, in
+  the file's form (tiled, 8-in-16 swapped). Only one copy is in memory (the physical views
+  0xA0000000.. and its mirrors); the GPU reads it directly (REX_TEXTURE_LOG=1, SDK patch 0013,
+  shows texture loads with base and mip addresses: a face is 1024x512 DXT5 with its mips
+  further into the same file).
+- Writing new pixels there does nothing until the runtime's GPU-side copy of guest memory is
+  told: Memory::InvalidateHostWrite (SDK patch 0012). Then a face changes mid-play.
+- The texture-name strings in memory are a packed name table with no pointers; textures are found
+  by content instead (player_swap_textures.txt: pixel size, shape, two 32-byte samples).
+- Same pixels under different names are common (stock bodies, team shoes): treat as one.
+- The HUD name texture of the human player (P1) differs in part from its file.
+- Faces: 235 at 737,420 bytes, 25 at 737,404 (the header's name length; pixels the same size);
+  a few (LeBron, Kobe) twice the size. Bodies 393,356/393,340; HUD names 131,196/131,212.
+
+## Ratings in a match
+
+- bounce.db is in guest memory (player records of 332 bytes, e.g. Kidd at 0xBC6562EC); the
+  ratings are 5-bit fields at bits 2473-2637 (bytes 309-329).
+- During play nothing reads the records (guard-page watch, OpenJam NBAJAM_MEM_WATCH: 0 touches in
+  10 s), so changing them mid-match does nothing.
+- While menus and loading run, the reads come through the front end's script bridge
+  (sub_82336058 < sub_82358CD8 < sub_828A72B8 / sub_8299E988 / sub_828AAEE0 ...), via the DB
+  library (sub_822A9AC8, field getter sub_824C2420).
+- Marking Kidd's ratings 21..30 before loading and searching the match's memory found no copy as
+  u8/u16/u32/float (only a stack leftover of the first seven at 0x705C1429): the match keeps
+  derived values, not the ratings.
+- Research tool: NBAJAM_MEM_WATCH="ms|guest-hex|bytes|seconds" (+ NBAJAM_MEM_WATCH_STACKS=1)
+  logs which recompiled functions read a stretch of guest memory (PDB beside the exe).
+
 ## Test harness notes (OpenJam)
 
 - Scripted input: NBAJAM_INPUT_SCRIPT="delay_ms:BUTTON;..." (START, A, B, X, Y, UP/DOWN/LEFT/RIGHT,
