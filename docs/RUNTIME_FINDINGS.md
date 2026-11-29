@@ -171,6 +171,9 @@ reflection, particle, jerseyblendshape.
   [1, hash, -1, 3, -1.0f, 20.0f, ...] (the rating's range). Gameplay reads the arrays all the
   time (sub_8270E6F8). Writing them mid-match is the stat half of the live swap (OpenJam
   src/stat_store.cpp, hook NbaStatSet at 0x82712CB0).
+- PLAYER_SCALED_HEIGHT is in the same store (the roster's ScaledHeight, e.g. Kidd 0.9892); its
+  array (values+4 = slot 0) is the per-match height table the game copies into Reference.s
+  every frame (0xBFC6F764 in the runs so far). The store's arrays sit 0x40 apart.
 - Research tool: NBAJAM_MEM_WATCH="ms|guest-hex|bytes|seconds" (+ NBAJAM_MEM_WATCH_STACKS=1)
   logs which recompiled functions read a stretch of guest memory (PDB beside the exe); also
   "ms|player:name+hexoff|...", "built:name|hexoff|bytes|secs" (armed at the player's set-up),
