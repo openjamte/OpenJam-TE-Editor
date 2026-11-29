@@ -160,6 +160,17 @@ reflection, particle, jerseyblendshape.
   quarter - in the right direction, not yet proof.
 - Objects move between runs (Kidd 0xBA30A400 / A6A0 / B1B0 / B740); the game uses the 0xBA..
   view, outside tools may show a mirror (0xDA..). Find objects by name, not address.
+- FOUND: the match keeps ratings in a keyed per-player store. At load, the script native
+  sub_8299E988 (2 s before players are built) calls a game method that runs sub_822C8570,
+  which reads each player's columns and stores them with sub_8270F578(store, 1, key, id, value)
+  -> key hashed with FNV-1 (sub_8238DDF8: h = h*0x01000193 ^ c from 0x811C9DC5) ->
+  sub_82714548 -> sub_82712CB0(entry, id, value, listeners): values[id - entry[+8]] = value,
+  values = entry[+32]. Keys PLAYER_RATING_SPEED, _3PT_SHOOTING, _2PT_SHOOTING, _DUNK, _PASS,
+  _DRIBBLE, _STEAL, _BLOCK, _STRENGTH, _CLUTCH; values are float rating / 10; id = the player's
+  slot in the match (0-3), entry[+8] = -1. Entries look like
+  [1, hash, -1, 3, -1.0f, 20.0f, ...] (the rating's range). Gameplay reads the arrays all the
+  time (sub_8270E6F8). Writing them mid-match is the stat half of the live swap (OpenJam
+  src/stat_store.cpp, hook NbaStatSet at 0x82712CB0).
 - Research tool: NBAJAM_MEM_WATCH="ms|guest-hex|bytes|seconds" (+ NBAJAM_MEM_WATCH_STACKS=1)
   logs which recompiled functions read a stretch of guest memory (PDB beside the exe); also
   "ms|player:name+hexoff|...", "built:name|hexoff|bytes|secs" (armed at the player's set-up),
