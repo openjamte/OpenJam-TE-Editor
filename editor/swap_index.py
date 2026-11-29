@@ -11,6 +11,7 @@ variety in them, from about half and a quarter of the way in).
 
 One line per player (tab-separated):
     id  team  first  last  attrib-key  name-texture  packs  ratings  scaled-height
+    speech,hotspot,archetype,handedness(char code),weight  dunk;shot;loco packages
 where packs is `head,body,shoes` for each of the player's uniforms, joined with `;`. Texture
 names are as in data/xenon/bigs/ge_player_big.ast (and the name texture in ge_hud_big.ast),
 upper case; ratings are the ten 1-10 ratings in the editor's order (speed, 3pt, 2pt, dunk,
@@ -59,7 +60,10 @@ def build(root, log=print):
         lines.append("\t".join([str(p.get(r, "ID")), str(p.get(r, "TeamId")),
                                 str(p.get(r, "FirstName")), str(p.get(r, "LastName")), key,
                                 name_tex if name_tex in hud else "", ";".join(dict.fromkeys(packs)),
-                                ",".join(str(p.get(r, f)) for f in pe.RATINGS), str(p.get(r, "ScaledHeight"))]))
+                                ",".join(str(p.get(r, f)) for f in pe.RATINGS), str(p.get(r, "ScaledHeight")),
+                                ",".join(str(v) for v in (p.get(r, "SpeechID"), p.get(r, "HotSpot_Id"), p.get(r, "Archetype"),
+                                                          ord(str(p.get(r, "Handedness") or "r")[0]), p.get(r, "Weight"))),
+                                ";".join(str(p.get(r, f) or "") for f in ("Dunk_Package", "Shot_Package", "Loco_Package"))]))
     # how each texture can be recognised in memory
     pa = Archive(os.path.join(root, "data", "xenon", "bigs", "ge_player_big.ast"))
     ha = Archive(os.path.join(root, "data", "xenon", "bigs", "ge_hud_big.ast"))
