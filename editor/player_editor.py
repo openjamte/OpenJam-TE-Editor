@@ -452,6 +452,7 @@ class App(tk.Tk):
         self.build_rules(ttk.Frame(self.nb, padding=6))
         self.build_advanced(ttk.Frame(self.nb, padding=6))
         self.build_dunks(ttk.Frame(self.nb, padding=6))
+        self.build_music(self.scroll_tab("Music"))
         self.build_mods(self.scroll_tab("Modifications"))
         self.protocol("WM_DELETE_WINDOW", self.quit_app)
 
@@ -1027,6 +1028,103 @@ class App(tk.Tk):
                 os.replace(p, p[: -len(".disabled")])
             self.status.config(text="Intro video restored.")
 
+    # ------------------------------------------------------------------ music
+    # The soundtrack is the eatrax table: playlist 0 = title screen, 1 = menus, 2 = in game; a
+    # song plays when its InPlayList is 1. The progress save keeps its own copy of the table and
+    # the game uses that one, so Save writes both (the save after a backup).
+    PLAYLISTS = {0: "Title screen", 1: "Menus", 2: "In game"}
+
+    @staticmethod
+    def pretty(txt):
+        t = str(txt)
+        if t.startswith("TXT_"):
+            t = t[4:]
+        return " ".join(w.capitalize() for w in t.split("_"))
+
+    def build_music(self, tab):
+        ttk.Label(tab, text="Music", font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        ttk.Label(tab, text="Tick the songs to play. Save writes them to the game and to your progress saves "
+                  "(each save is backed up first; have the game closed).", foreground="#888").pack(anchor="w", pady=(0, 6))
+        self.music_frame = ttk.Frame(tab)
+        self.music_frame.pack(anchor="w", fill="x")
+        self.music_vars = {}
+
+    def db_meta(self):
+        meta = os.path.join(self.game_root(), DB_REL, "bounce-meta.xml")
+        return meta if os.path.exists(meta) else os.path.join(GAME, DB_REL, "bounce-meta.xml")
+
+    def eatrax(self, db):
+        import xml.etree.ElementTree as ET
+        return Table(db, "eatrax", ET.parse(self.db_meta()).getroot())
+
+    def fill_music(self):
+        for w in self.music_frame.winfo_children():
+            w.destroy()
+        self.music_vars = {}
+        try:
+            t = self.eatrax(self.roster.db)
+        except Exception as ex:
+            ttk.Label(self.music_frame, text="No soundtrack table: %s" % ex).pack(anchor="w")
+            return
+        # what the save says wins (the game reads that), else the game's own default
+        saved = {}
+        try:
+            import savefile
+            paths = savefile.find_saves(self.game_root(), self.mod_id())
+            if paths:
+                ps = savefile.ProgressSave(paths[0], self.db_meta())
+                st = self.eatrax(ps.db)
+                saved = {st.get(r, "ID"): st.get(r, "InPlayList") for r in st.t.rows()}
+        except Exception:
+            saved = {}
+        rows = sorted(t.t.rows(), key=lambda r: (t.get(r, "PlayList"), t.get(r, "TrackNumber")))
+        for pl, title in self.PLAYLISTS.items():
+            songs = [r for r in rows if t.get(r, "PlayList") == pl]
+            if not songs:
+                continue
+            lf = ttk.LabelFrame(self.music_frame, text="%s (%d)" % (title, len(songs)), padding=6)
+            lf.pack(anchor="w", fill="x", pady=4)
+            bar = ttk.Frame(lf)
+            bar.pack(anchor="w")
+            ttk.Button(bar, text="All on", command=lambda pl=pl: self.music_all(pl, 1)).pack(side="left")
+            ttk.Button(bar, text="All off", command=lambda pl=pl: self.music_all(pl, 0)).pack(side="left", padx=6)
+            for r in songs:
+                sid = t.get(r, "ID")
+                on = saved.get(sid, t.get(r, "InPlayList"))
+                v = tk.BooleanVar(value=bool(on))
+                ttk.Checkbutton(lf, variable=v, text="%s  -  %s" % (self.pretty(t.get(r, "ArtistName")), self.pretty(t.get(r, "TrackName"))),
+                                command=lambda r=r, v=v: self.music_set(r, v.get())).pack(anchor="w")
+                self.music_vars[r] = (v, pl)
+        self.music_table = t
+
+    def music_set(self, row, on):
+        self.music_dirty = True
+        self.status.config(text="Music changed (not saved)")
+
+    def music_all(self, pl, on):
+        for r, (v, p) in self.music_vars.items():
+            if p == pl:
+                v.set(bool(on))
+        self.music_dirty = True
+        self.status.config(text="%s: all %s (not saved)" % (self.PLAYLISTS[pl], "on" if on else "off"))
+
+    def save_music_to_saves(self):
+        """The progress saves get the same choice (the game reads theirs). Returns how many."""
+        import savefile
+        n = 0
+        want = {self.music_table.get(r, "ID"): int(v.get()) for r, (v, _pl) in self.music_vars.items()}
+        for path in savefile.find_saves(self.game_root(), self.mod_id()):
+            ps = savefile.ProgressSave(path, self.db_meta())
+            st = self.eatrax(ps.db)
+            for r in st.t.rows():
+                sid = st.get(r, "ID")
+                if sid in want and st.get(r, "InPlayList") != want[sid]:
+                    st.set(r, "InPlayList", want[sid])
+            if ps.dirty():
+                ps.save(os.path.join(HERE, "..", "save_backups", self.mod_id()))
+                n += 1
+        return n
+
     def build_mods(self, tab):
         ttk.Label(tab, text="Modifications", font=("Segoe UI", 12, "bold")).pack(anchor="w")
         ttk.Label(tab, text="Changes to the game's start-up and menus. Each one is applied to the game "
@@ -1592,7 +1690,8 @@ class App(tk.Tk):
     def dirty(self):
         return bool((self.model and self.model.dirty()) or (self.roster and self.roster.dirty())
                     or (getattr(self, "ruleset", None) and self.ruleset.dirty())
-                    or (getattr(self, "ant", None) and self.ant.dirty()))
+                    or (getattr(self, "ant", None) and self.ant.dirty())
+                    or getattr(self, "music_dirty", False))
 
     def load(self):
         if self.dirty() and not messagebox.askyesno("Unsaved", "Discard unsaved changes?"):
@@ -1618,6 +1717,8 @@ class App(tk.Tk):
             self.tlistbox.insert("end", label)
         self.fill_saves()
         self.fill_rules()
+        self.music_dirty = False
+        self.fill_music()
         self.fill_mods()
         self.fill_advanced()
         self.fill_dunks()
@@ -1641,8 +1742,16 @@ class App(tk.Tk):
         try:
             if self.model.dirty():
                 self.model.save()
+            if getattr(self, "music_dirty", False):
+                for r, (v, _pl) in self.music_vars.items():
+                    if self.music_table.get(r, "InPlayList") != int(v.get()):
+                        self.music_table.set(r, "InPlayList", int(v.get()))
             if self.roster.dirty():
                 self.roster.save()
+            if getattr(self, "music_dirty", False):
+                n = self.save_music_to_saves()
+                self.music_dirty = False
+                self.status.config(text="Music saved to the game and %d progress save(s)." % n)
             if self.ruleset and self.ruleset.dirty():
                 self.ruleset.save()
             if self.ant and self.ant.dirty():
