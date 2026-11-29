@@ -138,6 +138,17 @@ reflection, particle, jerseyblendshape.
 - Faces: 235 at 737,420 bytes, 25 at 737,404 (the header's name length; pixels the same size);
   a few (LeBron, Kobe) twice the size. Bodies 393,356/393,340; HUD names 131,196/131,212.
 
+- Body builds: average/thin/ripped/fem_body_geo are the same size, with identical triangle
+  lists and _MESH (skin weights, skeleton); only the vertex block (STRM, 1710 x 20 bytes:
+  pos 4f16, normal 4f16, uv 2f16) differs, by at most 0.16 units. Each is loaded once per
+  match, page-aligned, shared by every player with that build. Overwriting it with another
+  build's block lands exactly but breaks rendering in some matches (other players' bodies too):
+  something keeps a derived copy. OpenJam has it behind NBAJAM_SWAP_BUILD=1.
+- Jersey numbers: not in the player object (24 KB from where it's built: no 2/41/3/69 as
+  ints, floats or digit pairs) and not in the stat store; no digit textures in ge_player_big.
+- The stat store also has PLAYER_HEIGHT (inches), PLAYER_ASSET_ID (= roster id), PLAYER_POSITION,
+  PLAYER_TEAM_INDEX; PLAYER_JERSEY/_BODY/_HEAD/_SHOES/_COLOUR/_INDEX have no entries in a match.
+
 ## Ratings in a match
 
 - bounce.db is in guest memory (player records of 332 bytes, e.g. Kidd at 0xBC6562EC); the

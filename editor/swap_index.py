@@ -11,7 +11,7 @@ variety in them, from about half and a quarter of the way in).
 
 One line per player (tab-separated):
     id  team  first  last  attrib-key  name-texture  packs  ratings  scaled-height
-    speech,hotspot,archetype,handedness(char code),weight  dunk;shot;loco packages
+    speech,hotspot,archetype,handedness(char code),weight  dunk;shot;loco packages  body-geometry
 where packs is `head,body,shoes` for each of the player's uniforms, joined with `;`. Texture
 names are as in data/xenon/bigs/ge_player_big.ast (and the name texture in ge_hud_big.ast),
 upper case; ratings are the ten 1-10 ratings in the editor's order (speed, 3pt, 2pt, dunk,
@@ -36,6 +36,12 @@ def build(root, log=print):
     names = {e["name"].upper() for e in Archive(os.path.join(root, "data", "xenon", "bigs", "ge_player_big.ast")).entries}
     hud = {e["name"].upper() for e in Archive(os.path.join(root, "data", "xenon", "bigs", "ge_hud_big.ast")).entries}
     p = roster.p
+    def body_geo(key):
+        """The player's body geometry (ATTRIBDB Body: average_body_mesh -> AVERAGE_BODY_GEO)."""
+        b = str(model.get(key, "Body") or "")
+        g = (b[:-5] if b.endswith("_mesh") else b) + "_geo"
+        return g.upper() if g.upper() in names else ""
+
     lines, missing = [], 0
     for r in p.t.rows():
         if p.get(r, "Deleted"):
@@ -63,7 +69,8 @@ def build(root, log=print):
                                 ",".join(str(p.get(r, f)) for f in pe.RATINGS), str(p.get(r, "ScaledHeight")),
                                 ",".join(str(v) for v in (p.get(r, "SpeechID"), p.get(r, "HotSpot_Id"), p.get(r, "Archetype"),
                                                           ord(str(p.get(r, "Handedness") or "r")[0]), p.get(r, "Weight"))),
-                                ";".join(str(p.get(r, f) or "") for f in ("Dunk_Package", "Shot_Package", "Loco_Package"))]))
+                                ";".join(str(p.get(r, f) or "") for f in ("Dunk_Package", "Shot_Package", "Loco_Package")),
+                                body_geo(key)]))
     # how each texture can be recognised in memory
     pa = Archive(os.path.join(root, "data", "xenon", "bigs", "ge_player_big.ast"))
     ha = Archive(os.path.join(root, "data", "xenon", "bigs", "ge_hud_big.ast"))
@@ -74,6 +81,8 @@ def build(root, log=print):
         c = line.split("\t")
         if c[5]:
             wanted.add(c[5])
+        if len(c) > 11 and c[11]:
+            wanted.add(c[11])
         for pack in c[6].split(";"):
             wanted.update(t for t in pack.split(",") if t)
     sigs = []
@@ -82,12 +91,22 @@ def build(root, log=print):
             continue
         arc, e = by_name[name]
         b = arc.read(e)
-        if b[:4] != b"XPR2":
+        if name.endswith("_GEO"):
+            # a body's vertices (STRM: count at +9, stride at +13, data at +21); the body types
+            # share their triangle lists, so the vertices are what differ. shape = count, stride
+            st = b.find(b"STRM")
+            if st < 0:
+                continue
+            count, stride = struct.unpack_from(">II", b, st + 9)
+            px = b[st + 21: st + 21 + count * stride]
+            shape = (count << 8) | stride
+        elif b[:4] != b"XPR2":
             continue
-        data = struct.unpack_from(">I", b, 4)[0] + 12
-        desc = struct.unpack_from(">I", b, 0x14)[0] + 40
-        shape = struct.unpack_from(">I", b, desc + 8)[0]
-        px = b[data:]
+        else:
+            data = struct.unpack_from(">I", b, 4)[0] + 12
+            desc = struct.unpack_from(">I", b, 0x14)[0] + 40
+            shape = struct.unpack_from(">I", b, desc + 8)[0]
+            px = b[data:]
         if len(px) < 4096:
             continue
         # two samples with some variety in them (blank stretches would match empty memory)
