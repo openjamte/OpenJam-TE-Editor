@@ -157,6 +157,18 @@ reflection, particle, jerseyblendshape.
 - The stat store also has PLAYER_HEIGHT (inches), PLAYER_ASSET_ID (= roster id), PLAYER_POSITION,
   PLAYER_TEAM_INDEX; PLAYER_JERSEY/_BODY/_HEAD/_SHOES/_COLOUR/_INDEX have no entries in a match.
 
+- Stock texture layout (tiled DXT, 8-in-16 swapped, full mip chain), measured by decoding each
+  level and comparing with the base scaled down: each level has its own tiles (block counts
+  rounded up to 32 x 32) until its smaller side is 16 texels or less; the rest share one last
+  32 x 32-block tile (the packed tail). For a wider-than-tall face (1024 x 512 DXT5, 737,280
+  bytes): levels at 0x0, 0x80000, 0xA0000, 0xA8000, 0xAC000, tail at 0xB0000 with 32x16 at
+  block (0,4), 16x8 at (0,2), 8x4 at (0,1). Stock mips are plain averages (box filter).
+  editor/xpr2.py rebuild_stock() writes replacements this way (faces and HUD names verified in
+  game); square body/shoe textures (colour-coded masks) didn't match this layout - those still
+  get the old base-only linear build.
+- A replaced texture without mips (the old texture replacer) is a different size, so the live
+  player swap can't use it, and it shimmers at a distance.
+
 ## Ratings in a match
 
 - bounce.db is in guest memory (player records of 332 bytes, e.g. Kidd at 0xBC6562EC); the

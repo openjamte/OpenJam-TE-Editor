@@ -81,6 +81,11 @@ def replacement(blob, img):
     dds = encode_dds(img, fourcc)
     if kind == "dds":
         return dds
+    # in the original's own layout (tiled, every mip level) when it's one we know: the same size
+    # as the stock texture, so it looks right at a distance and the live player swap can use it
+    stock = xpr2.rebuild_stock(blob, img, encode_dds)
+    if stock is not None:
+        return stock
     name, _off, _size, desc = xpr2.layout(blob)
     w0, w1 = struct.unpack_from(">2I", blob, desc)
     return xpr2.build(name, w, h, w1 & 0x3F, dds[0x80:], ((w0 >> 22) & 0x1FF) * 32 or None)

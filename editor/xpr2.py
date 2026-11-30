@@ -133,3 +133,120 @@ def build(name, w, h, fmt, blocks, pitch_texels=None):
                      0,                                            # base mip only
                      (1 << 9) | (1 << 11))                         # 2D + packed mips (required)
     return bytes(hdr) + bytes(pixels)
+
+
+# ------------------------------------------------------------------ the stock layout, with mips
+# Stock textures are tiled with a full mip chain. Each level has its own tiles (32 x 32 blocks,
+# so a level's size is its block counts rounded up to 32 each) until its smaller side is 16
+# texels or less; from there the levels share one last tile (the "packed tail"), placed in
+# it, for a wider-than-tall texture, at block (0, 4), (0, 2), (0, 1) and then the 1-block
+# levels; for a taller one the same along x. Measured on stock faces: each level decoded from
+# its place matches the base scaled down (editor history: docs/RUNTIME_FINDINGS.md).
+
+def _levels(w, h, bpb, count):
+    """[(level, w, h, byte offset, packed (x, y) or None)] for `count` levels, and the total."""
+    out, at, tail, k = [], 0, None, 0
+    lw, lh = w, h
+    for level in range(count):
+        if min(lw, lh) <= 16:
+            if tail is None:
+                tail = at
+                at += 32 * 32 * bpb
+            step = 4 >> k if k < 3 else 0
+            extra = 0 if k < 3 else (4 >> (k - 3)) if k - 3 < 3 else 0
+            pos = (0, step) if lw >= lh else (step, 0)
+            if k >= 3:   # the one-block levels: along the other side (a guess - only seen tiny)
+                pos = (extra, 0) if lw >= lh else (0, extra)
+            out.append((level, lw, lh, tail, pos))
+            k += 1
+        else:
+            bw, bh = (lw + 3) // 4, (lh + 3) // 4
+            out.append((level, lw, lh, at, None))
+            at += ((bw + 31) // 32 * 32) * ((bh + 31) // 32 * 32) * bpb
+        lw, lh = max(1, lw // 2), max(1, lh // 2)
+    return out, at
+
+
+def _put_level(px, blocks, w, h, bpb, offset, pos):
+    bw, bh = max(1, (w + 3) // 4), max(1, (h + 3) // 4)
+    ox, oy = pos or (0, 0)
+    aw = 32 if pos else max(32, (bw + 31) // 32 * 32)
+    for y in range(bh):
+        for x in range(bw):
+            at = offset + tiled_block(x + ox, y + oy, aw, bpb) * bpb
+            if at + bpb <= len(px):
+                px[at:at + bpb] = blocks[(y * bw + x) * bpb:(y * bw + x + 1) * bpb]
+
+
+def _get_level(src, w, h, bpb, offset, pos):
+    bw, bh = max(1, (w + 3) // 4), max(1, (h + 3) // 4)
+    ox, oy = pos or (0, 0)
+    aw = 32 if pos else max(32, (bw + 31) // 32 * 32)
+    out = bytearray(bw * bh * bpb)
+    for y in range(bh):
+        for x in range(bw):
+            at = offset + tiled_block(x + ox, y + oy, aw, bpb) * bpb
+            out[(y * bw + x) * bpb:(y * bw + x + 1) * bpb] = src[at:at + bpb]
+    return bytes(out)
+
+
+def stock_layout(blob):
+    """(w, h, fmt, levels, swapped) if blob is a tiled DXT texture whose mips sit where
+    _levels says - checked by decoding its own levels 1.. and comparing them with its base
+    scaled down - else None."""
+    import io
+    import numpy as np
+    from PIL import Image
+    _n, off, size, desc = layout(blob)
+    w0, w1, w2, _w3, w4 = struct.unpack_from(">5I", blob, desc)
+    fmt = w1 & 0x3F
+    if not (w0 >> 31) or fmt not in FOURCC:
+        return None
+    w, h = (w2 & 0x1FFF) + 1, ((w2 >> 13) & 0x1FFF) + 1
+    count = ((w4 >> 6) & 0xF) + 1
+    bpb = BLOCK[fmt]
+    levels, total = _levels(w, h, bpb, count)
+    if count < 2 or total != size:
+        return None
+    src = blob[off:off + size]
+    swapped = (w1 >> 6) & 3
+    if swapped:
+        src = swap16(src)
+
+    def image(lv):
+        _l, lw, lh, o, pos = lv
+        b = _get_level(src, lw, lh, bpb, o, pos)
+        return Image.open(io.BytesIO(dds_header(lw, lh, FOURCC[fmt], len(b)) + b)).convert("RGBA")
+    base = image(levels[0])
+    for lv in levels[1:6]:
+        if min(lv[1], lv[2]) < 8:
+            break
+        want = np.asarray(base.resize((lv[1], lv[2]), Image.BOX), dtype=np.float32)
+        if float(np.mean(np.abs(np.asarray(image(lv), dtype=np.float32) - want))) > 12:
+            return None
+    return w, h, fmt, levels, swapped
+
+
+def rebuild_stock(blob, img, encode):
+    """blob with its pixels replaced by img (RGBA, any size) in its own stock layout: every mip
+    level, tiled, swapped as it was - the same size as before. encode(image, fourcc) -> DDS
+    bytes. None if blob's layout isn't one stock_layout recognises."""
+    from PIL import Image
+    found = stock_layout(blob)
+    if not found:
+        return None
+    w, h, fmt, levels, swapped = found
+    _n, off, size, _desc = layout(blob)
+    bpb = BLOCK[fmt]
+    px = bytearray(size)
+    img = img.convert("RGBA")
+    if img.size != (w, h):
+        img = img.resize((w, h), Image.LANCZOS)
+    for _level, lw, lh, o, pos in levels:
+        # the mips as the game's own are made: plain averages of the full image
+        level_img = img if (lw, lh) == (w, h) else img.resize((max(4, lw), max(4, lh)), Image.BOX)
+        blocks = encode(level_img, FOURCC[fmt])[0x80:]
+        _put_level(px, blocks, lw, lh, bpb, o, pos)
+    if swapped:
+        px = bytearray(swap16(bytes(px)))
+    return blob[:off] + bytes(px) + blob[off + size:]
