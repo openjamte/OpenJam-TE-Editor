@@ -152,8 +152,17 @@ reflection, particle, jerseyblendshape.
   pose write from body_scale (even only the *_Scale arm joints of two players, every 2 s).
   The F10 BODY sliders make the same writes. Suspect: pose addresses going stale / not being
   poses between rescans, so writes land in another player's data. Not solved.
-- Jersey numbers: not in the player object (24 KB from where it's built: no 2/41/3/69 as
-  ints, floats or digit pairs) and not in the stat store; no digit textures in ge_player_big.
+- Jersey numbers and back names: drawn at match load, not textures in the archives. The match
+  set-up (sub_822C8570) reads roster table 0 field 16 (JerseyNum; lookups go through
+  sub_822A9AC8(field, table, row)) into a 56-byte record per player on court: +0 match slot,
+  +4 roster row, +12 team, +16 jersey number, +20 home / away, +40 the back name (upper case,
+  16 bytes). sub_82263E58(context, slot, player) draws the jersey from it: the font
+  "jersey_font_<team>_<home/away>" (genbigs/jersey_font_big.ast: a text BMPFONT plus its glyph
+  texture), the name into the slot's name target (context[17 + slot]) and the number into its
+  number target (context[21 + slot]), which the jersey shader samples (jerseyNameTexture,
+  jerseyNumberTexture, jerseyFrontNumberDest / jerseyBackNumberDest). Changing the record and
+  calling that function again redraws them mid-match (OpenJam src/jersey.cpp). The targets'
+  contents stay on the GPU (zeros in guest memory, even with readback_resolve=full).
 - The stat store also has PLAYER_HEIGHT (inches), PLAYER_ASSET_ID (= roster id), PLAYER_POSITION,
   PLAYER_TEAM_INDEX; PLAYER_JERSEY/_BODY/_HEAD/_SHOES/_COLOUR/_INDEX have no entries in a match.
 

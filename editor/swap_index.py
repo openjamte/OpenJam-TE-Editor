@@ -11,7 +11,8 @@ variety in them, from about half and a quarter of the way in).
 
 One line per player (tab-separated):
     id  team  first  last  attrib-key  name-texture  packs  ratings  scaled-height
-    speech,hotspot,archetype,handedness(char code),weight  dunk;shot;loco packages  body-geometry
+    speech,hotspot,archetype,handedness(char code),weight,jersey number  dunk;shot;loco packages
+    body-geometry
 where packs is `head,body,shoes` for each of the player's uniforms, joined with `;`. Texture
 names are as in data/xenon/bigs/ge_player_big.ast (and the name texture in ge_hud_big.ast),
 upper case; ratings are the ten 1-10 ratings in the editor's order (speed, 3pt, 2pt, dunk,
@@ -68,7 +69,8 @@ def build(root, log=print):
                                 name_tex if name_tex in hud else "", ";".join(dict.fromkeys(packs)),
                                 ",".join(str(p.get(r, f)) for f in pe.RATINGS), str(p.get(r, "ScaledHeight")),
                                 ",".join(str(v) for v in (p.get(r, "SpeechID"), p.get(r, "HotSpot_Id"), p.get(r, "Archetype"),
-                                                          ord(str(p.get(r, "Handedness") or "r")[0]), p.get(r, "Weight"))),
+                                                          ord(str(p.get(r, "Handedness") or "r")[0]), p.get(r, "Weight"),
+                                                          p.get(r, "JerseyNum"))),
                                 ";".join(str(p.get(r, f) or "") for f in ("Dunk_Package", "Shot_Package", "Loco_Package")),
                                 body_geo(key)]))
     # how each texture can be recognised in memory
@@ -120,14 +122,19 @@ def build(root, log=print):
             continue
         sigs.append("\t".join([name, str(len(px)), str(shape), str(o1), px[o1:o1 + 32].hex(),
                                str(o2), px[o2:o2 + 32].hex()]))
-    with open(os.path.join(root, "player_swap_textures.txt"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("# OpenJam live player swap: how to recognise each texture in memory (swap_index.py)\n")
-        f.write("\n".join(sigs) + "\n")
+    def write(path, text):
+        # a new file swapped in: a mod's files can be hard links to the base game's, and writing
+        # through one would change the base game's too
+        with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        os.replace(path + ".tmp", path)
+    write(os.path.join(root, "player_swap_textures.txt"),
+          "# OpenJam live player swap: how to recognise each texture in memory (swap_index.py)\n"
+          + "\n".join(sigs) + "\n")
     log("%d texture fingerprints" % len(sigs))
     out = os.path.join(root, "player_swap_index.txt")
-    with open(out, "w", encoding="utf-8", newline="\n") as f:
-        f.write("# OpenJam live player swap index - written by nbajam-ofe-tools/editor/swap_index.py\n")
-        f.write("\n".join(lines) + "\n")
+    write(out, "# OpenJam live player swap index - written by nbajam-ofe-tools/editor/swap_index.py\n"
+          + "\n".join(lines) + "\n")
     log("%d players written to %s (%d without textures skipped)" % (len(lines), out, missing))
     return out
 
