@@ -13,7 +13,7 @@ One line per player (tab-separated):
     id  team  first  last  attrib-key  name-texture  packs  ratings  scaled-height
     speech,hotspot,archetype,handedness(char code),weight,jersey number  dunk;shot;loco packages
     body-geometry
-where packs is `head,body,shoes` for each of the player's uniforms, joined with `;`. Texture
+where packs is `head,body,shoes,jersey` for each of the player's uniforms, joined with `;`. Texture
 names are as in data/xenon/bigs/ge_player_big.ast (and the name texture in ge_hud_big.ast),
 upper case; ratings are the ten 1-10 ratings in the editor's order (speed, 3pt, 2pt, dunk,
 pass, dribble, steal, block, strength, clutch), which the match keeps as rating / 10. OpenJam finds the on-court player's textures in memory and writes the
@@ -89,7 +89,7 @@ def build(root, log=print):
         packs = []
         for _pk, lay in model.packs(key):
             tex = []
-            for slot in ("Head", "Body", "Shoes"):
+            for slot in ("Head", "Body", "Shoes", "Jersey"):   # Jersey: the uniform picture (e.g. BOS_LEGEND_HOME_CM)
                 k = pe.u32(model.data, lay + model.PACK_SLOTS[slot] + 4)
                 n = model.v.n(k).upper() if k else ""
                 if k and n not in names:   # another string with the same hash may be the texture's
