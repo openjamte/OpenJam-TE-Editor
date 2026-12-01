@@ -7,3 +7,6 @@ ant/out/*
 save_backups/
 build/
 dist/
+
+# a locally built encoder (see docs/RUNTIME_FINDINGS.md, Music)
+editor/ealayer3.exe

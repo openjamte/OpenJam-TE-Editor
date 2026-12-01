@@ -297,3 +297,23 @@ reflection, particle, jerseyblendshape.
     Trajectory, Ball. Spine*, *UpLeg, *Arm don't.
   - FX_ICEYSPARKLE, FX_TOONBOOF, FX_DUSTCLOUD, FX_BLUEEXPLOSION, FX_SHIELDRING, FX_GLASS_SHARDS,
     FX_STARFLASH are textures, not effects; fx_teamfire_vortex doesn't load in a normal match.
+
+## Music (Pathfinder): your own track as one of the game's songs (editor/music_replace.py)
+
+- xenon/audio/music/pathfinder/main_stream.mus: table of 12-byte entries from 0x08 (segment << 16,
+  header offset, audio offset), 2769 segments. Header: 05 04 AC44 (codec 5 = EALayer3 v5, stereo,
+  44.1 kHz), 0x40000000 | samples, two more words. Audio: blocks [u32 flags|size, u32 samples,
+  granules], one MP3 frame (1152) each after a first 47-sample block (the LAME delay: each segment
+  was encoded on its own); the last block has flag 0x80 and a short count, so blocks sum exactly to
+  the header; segments padded to 128 bytes.
+- Songs are runs of segments, in the database's eatrax order: ID 0 (the title song, Glitchy and
+  Grimey) is segments 0-80; ID n is run n+1 (checked for ID 10, B-Ballers = segments 414-446 by
+  finding its audio in memory while it played). Playlists: eatrax.PlayList 0 title, 1 menus,
+  2 in game; InPlayList turns a song off.
+- The ealayer3 tool (github driftyz700/ealayer3-nfsw, BSD) -E writes exactly this block format.
+  Built here without Boost/mpg123 (stand-in headers); fixed a crash: MpegParser read a 10-byte
+  frame header into an uninitialised buffer, so a short read at the end of the file decoded as a
+  frame with sample rate 0 (divide by zero, now and then).
+- Pure digital silence encodes to nothing; music_replace.py fills with +-1 noise instead.
+- Base game (Dec 2026): title song replaced with the user's track; originals kept as
+  main_stream.mus.original (hard link) and bounce.db.before-bulls.
