@@ -265,3 +265,10 @@ reflection, particle, jerseyblendshape.
 - Ball / court (not yet working live): the ball's material (restitution 0.52, frictions 0.4,
   drags) is at one place (0xBB85A658 in tests) and TuneableCourtData twice (half / full court:
   BallRadius +0, RimHeight +28, RimRadius +32); writing them mid-match changed nothing visible.
+- Ball size (works, looks only): the ball mesh (*_BALL_GEO, same for every ball, 736 vertices of
+  20 bytes, half-float positions at +0) is in memory once; scaling its positions resizes the ball
+  at once (src/game_tweaks.cpp). The rig defaults (ball rig Ball.s, stanchion Ball.s, player
+  Ball_Scale_Translate.s) are copied at creation and changing them did nothing.
+- Hoop (not working yet): the stanchion rig's defaults (Arm.t 0,11.94,-11.96; Backboard.t
+  0,1.41,10.05; Hoop.t 0,0,0.373) have three live copies, 48 bytes a joint (rotation, position,
+  scale); raising Arm.t's y in all three moved nothing on screen.
