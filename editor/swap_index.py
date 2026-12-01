@@ -33,7 +33,24 @@ from bgfa import Archive  # noqa: E402
 
 def build(root, log=print):
     attrib = os.path.join(root, "data", "xenon", "bigs", "attribdb_big.ast")
+    # A roster update (rend_roster_update_big.ast beside data\) carries its own ATTRIBDB, and the
+    # game builds players from that one: read it when it's there.
+    update = os.path.join(root, "rend_roster_update_big.ast")
+    tmp_dir = None
+    if os.path.exists(update):
+        ua = Archive(update)
+        inner = [e for e in ua.entries if e["name"].upper() == "ATTRIBDB_BIG"]
+        if inner:
+            import tempfile
+            tmp_dir = tempfile.mkdtemp(prefix="swap_attrib_")
+            attrib = os.path.join(tmp_dir, "attribdb_big.ast")
+            with open(attrib, "wb") as f:
+                f.write(ua.read(inner[0]))
+            log("player models from the roster update's ATTRIBDB")
     model = pe.Model(attrib)
+    if tmp_dir:
+        import shutil
+        shutil.rmtree(tmp_dir, ignore_errors=True)
     roster = pe.Roster(root)
     names = {e["name"].upper() for e in Archive(os.path.join(root, "data", "xenon", "bigs", "ge_player_big.ast")).entries}
     hud = {e["name"].upper() for e in Archive(os.path.join(root, "data", "xenon", "bigs", "ge_hud_big.ast")).entries}

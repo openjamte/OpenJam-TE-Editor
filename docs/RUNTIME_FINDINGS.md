@@ -238,3 +238,30 @@ reflection, particle, jerseyblendshape.
   search take ~6 s and stalled drawing (and tripped the watchdog). Cache regions.
 - HUD P1 from a screenshot: blue-bar mean (B-R) at y 0.125-0.137 of the frame, slot 0 bar x
   0.09-0.19, slot 1 bar x 0.25-0.36, threshold 20.
+
+### Which ATTRIBDB the game uses
+
+- A mod's `rend_roster_update_big.ast` (beside `data\`) holds an entry ATTRIBDB_BIG: a whole
+  attribdb_big.ast. When it is there the game builds players from it, not from
+  `data\xenon\bigs\attribdb_big.ast` (edits to that one only showed through the live swap, which
+  read it). Pack edits (uniform, head, body, shoes) must go into the roster update's copy;
+  swap_index.py now reads it.
+- The face, body, shoes and uniform pictures come from the model's packs; a spare model given
+  another player's meshes and pack pictures shows that player (dreamteam_kits/own_models_ru.py).
+
+## Turbo, rules and rubber banding in a match (OpenJam src/game_tweaks.cpp)
+
+- PLAYER_TURBO_METER in the keyed store is only the published 0-100 meter (set through
+  sub_82712CB0 every tick while it changes). The real meter is a float 0..PlayerTurbo_MaxValue
+  (300 stock) at +0 of one of four per-player value records (vtable 0x82027A7C at +0x14 and
+  +0x20; 0x100 apart, e.g. 0xBC534F08 slot 1, 0xBC535008 slot 0). Holding it at the maximum gives
+  unlimited turbo; holding the store value or the HUD's list of meters does nothing. Found with
+  NBAJAM_TURBO_FIND (memory searched from inside the setter, values 3x the published one).
+- The match's rules are one-value entries in the same store ([9, FNV-1(name), 0, ...], value at
+  *(entry+32)): ScoringMechanic_* points and ShotClock_TimeLimit take effect at once when written
+  mid-match (2-pt jumpers worth 7: score went 2, 9, 16).
+- Rubber banding: one ShotTuner curve object per match, found by -10.0f at +20, 10.0f at +28 and
+  the y range at +36 / +44 (+-0.1 stock).
+- Ball / court (not yet working live): the ball's material (restitution 0.52, frictions 0.4,
+  drags) is at one place (0xBB85A658 in tests) and TuneableCourtData twice (half / full court:
+  BallRadius +0, RimHeight +28, RimRadius +32); writing them mid-match changed nothing visible.
