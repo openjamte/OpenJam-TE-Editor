@@ -269,6 +269,8 @@ reflection, particle, jerseyblendshape.
   20 bytes, half-float positions at +0) is in memory once; scaling its positions resizes the ball
   at once (src/game_tweaks.cpp). The rig defaults (ball rig Ball.s, stanchion Ball.s, player
   Ball_Scale_Translate.s) are copied at creation and changing them did nothing.
-- Hoop (not working yet): the stanchion rig's defaults (Arm.t 0,11.94,-11.96; Backboard.t
-  0,1.41,10.05; Hoop.t 0,0,0.373) have three live copies, 48 bytes a joint (rotation, position,
-  scale); raising Arm.t's y in all three moved nothing on screen.
+- Hoop height (works, from the next start): the stanchion rig's defaults (Arm.t 0,11.94,-11.96;
+  Backboard.t 0,1.41,10.05; Hoop.t 0,0,0.373; y up, arm + backboard = 13.35 units = 10 ft) are
+  copied by each hoop as it's made. Raising Arm.t's y as the rig set-up stores it (or in
+  bounce.cba at 0x46AA4) raises backboard, rim and net, and shots and dunks go to the new rim.
+  Writing the three live copies mid-match moved nothing.
