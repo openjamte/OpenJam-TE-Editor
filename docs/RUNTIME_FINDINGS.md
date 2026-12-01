@@ -317,3 +317,14 @@ reflection, particle, jerseyblendshape.
 - Pure digital silence encodes to nothing; music_replace.py fills with +-1 noise instead.
 - Base game (Dec 2026): title song replaced with the user's track; originals kept as
   main_stream.mus.original (hard link) and bounce.db.before-bulls.
+
+## Frame rate (Dec 2026)
+
+- The game runs at 60 fps whatever the display: guest refresh 30/60/120/240 Hz and vsync off
+  (vblanks at 1000 Hz) all give 60.0. It paces itself, not by vblank count.
+- It steps a fixed 1/60 s per update (NBAJAM_DT_LOG: the effect system's time, a double at
+  sub_82281EF0's this+920, +0.01667 per call while real frames take 16-20 ms). So lifting the cap
+  would run the whole game faster; a real 120 fps needs frames drawn between updates
+  (interpolation), not a setting.
+- In a match the guest threads mostly wait (profile: ~85% of samples in kernel waits): plenty of
+  headroom. Sleepers: a 10 ms periodic timer (sub_82AA23F8), worker polls of 1 ms and 5 ms.
