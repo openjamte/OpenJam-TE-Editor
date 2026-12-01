@@ -274,3 +274,26 @@ reflection, particle, jerseyblendshape.
   copied by each hoop as it's made. Raising Arm.t's y as the rig set-up stores it (or in
   bounce.cba at 0x46AA4) raises backboard, rim and net, and shots and dunks go to the new rim.
   Writing the three live copies mid-match moved nothing.
+
+## Particle effects (OpenJam src/effects.cpp, the EFFECTS page)
+
+- Effects are XML in genbigs/rend_misc_big.ast: FX_COMMON_PARTICLES (ball, players "bounce1-4")
+  plus one file per court (stanchions, world). Each <particleEffect> names an effect (another
+  FX_ entry, itself XML), a bone, and the events that turn it on/off. Event id = FNV-1(name).
+- One effect object per match takes every event: sub_822819F0(fx, event, index, blend[3],
+  colour[4], flag); table of sorted 40-byte entries at [fx+12, fx+16). index = which of the
+  entities having that event (players: HUD order). Colour only matters with <colouroverride>.
+- Calling it from the pad hook fires anything the match's XML has: BALL_FIRE_ON (flaming ball),
+  BALL_TEAMFIRE_ON (blue), TURBO_BALL_ON, PLAYER_FIRE_ON (shoe fire + HUD flame), FIRETRAIL_ON,
+  TEAMFIRETRAIL_ON, NET_BURN / NET_BURN_BLUE / GLASS_BREAK (index = hoop). Effects stay on until
+  the off event; the game's own off events can be dropped in the hook (r4 = 0).
+- The XML is read from the archive text at each match load (sub_82287B48 per element, r4 = name
+  in the text, r5 = length). At the root element nothing else is read yet, so the text can be
+  rewritten in place: minified it frees ~6.8 KB for new entries.
+- Limits (each crashes the load with a call through an unbuilt particle object):
+  - total effect instances per match: fullcourt 97 common + 25 court took +20, not +24. An
+    entry in CommonPlayerEffects counts 4 times; use PlayerEffects1-4.
+  - bones that work: Hips, Neck, Head, Left/RightHand, Left/RightFootEnd, Left/RightToeBase,
+    Trajectory, Ball. Spine*, *UpLeg, *Arm don't.
+  - FX_ICEYSPARKLE, FX_TOONBOOF, FX_DUSTCLOUD, FX_BLUEEXPLOSION, FX_SHIELDRING, FX_GLASS_SHARDS,
+    FX_STARFLASH are textures, not effects; fx_teamfire_vortex doesn't load in a normal match.
