@@ -299,7 +299,9 @@ class Roster:
             if self.p.get(r, "Deleted"):
                 continue
             name = ("%s %s" % (self.p.get(r, "FirstName"), self.p.get(r, "LastName"))).strip()
-            self.rows["%s  [#%d]" % (name or self.p.get(r, "AttribKey"), self.p.get(r, "ID"))] = r
+            team = self.teams.get(self.p.get(r, "TeamId"), "")
+            team = team.split("  ", 1)[1].strip() if "  " in team else team
+            self.rows["%s  [#%d]  %s" % (name or self.p.get(r, "AttribKey"), self.p.get(r, "ID"), " ".join(team.split()))] = r
 
     def free_slots(self):
         return [r for r in self.p.t.rows() if self.p.get(r, "Deleted")]
@@ -631,8 +633,12 @@ class App(tk.Tk):
         r, m = self.roster, self.model
         self.title_lbl.config(text=self.plist.get(self.plist.curselection()[0]))
         users = [l for l, x in r.rows.items() if r.p.get(x, "AttribKey") == key]
-        self.shared.config(text=("Model %s is shared with %d other roster entries; model changes affect them too"
-                                 % (key, len(users) - 1)) if len(users) > 1 else "Model: " + key)
+        name = ("%s %s" % (r.p.get(row, "FirstName"), r.p.get(row, "LastName"))).strip()
+        borrowed = name and key.replace("_", " ").lower() != name.lower()
+        note = ("Model slot: %s (borrowed - in the game this player is %s)" % (key, name)) if borrowed else "Model: " + key
+        if len(users) > 1:
+            note += "; shared with %d other roster entries, so model changes affect them too" % (len(users) - 1)
+        self.shared.config(text=note)
         if key in m.players:
             for f, cb in self.boxes.items():
                 cb.set(m.get(key, f))
@@ -757,9 +763,21 @@ class App(tk.Tk):
             if field == "Height":
                 p.set(row, "ScaledHeight", round(int(val) * 0.0117 + 0.1, 4))
             self.status.config(text="%s -> %s (not saved)%s" % (field, val, ("   WARNING: " + warn) if warn else ""))
+            if field in ("TeamId", "FirstName", "LastName"):   # the list's label for this player changes
+                self.roster.refresh_rows()
+                self.fill_players()
+                self.select_row(row)
         except ValueError as ex:
             messagebox.showerror("Invalid value", str(ex))
         self.show()
+
+    def select_row(self, row):
+        for i in range(self.plist.size()):
+            if self.roster.rows.get(self.plist.get(i)) == row:
+                self.plist.selection_clear(0, "end")
+                self.plist.selection_set(i)
+                self.plist.see(i)
+                return
 
     # ------------------------------------------------------------------ teams
     def build_saves(self, tab):
@@ -1657,8 +1675,23 @@ class App(tk.Tk):
         self.team_grid = FieldGrid(right, TEAM_FIELDS, columns=1, widths={"City": 26, "Name": 26})
         self.team_grid.pack(anchor="w", pady=6)
         self.team_grid.on_change = self.change_team
-        self.team_players = ttk.Label(right, text="", foreground="#555", wraplength=700, justify="left")
-        self.team_players.pack(anchor="w", pady=8)
+        ttk.Label(right, text="Players on this team", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(8, 0))
+        box = ttk.Frame(right)
+        box.pack(anchor="w", fill="x")
+        self.team_plist = tk.Listbox(box, width=46, height=12, exportselection=False)
+        self.team_plist.pack(side="left")
+        acts = ttk.Frame(box, padding=(8, 0))
+        acts.pack(side="left", anchor="n")
+        ttk.Label(acts, text="Move the selected player to:").pack(anchor="w")
+        self.team_move_to = ttk.Combobox(acts, state="readonly", width=32)
+        self.team_move_to.pack(anchor="w")
+        ttk.Button(acts, text="Move", command=self.team_move_out).pack(anchor="w", pady=(2, 10))
+        ttk.Label(acts, text="Add a player to this team:").pack(anchor="w")
+        self.team_add_pick = ttk.Combobox(acts, state="readonly", width=32)
+        self.team_add_pick.pack(anchor="w")
+        ttk.Button(acts, text="Add", command=self.team_add_in).pack(anchor="w", pady=(2, 0))
+        ttk.Label(right, text="Moves change the player's team (not saved until you Save). Team 99 hides a player.",
+                  foreground="#888").pack(anchor="w")
         ttk.Button(right, text="Reset players & teams to stock", command=lambda: self.reset_tab("players")).pack(anchor="w")
 
     def team_sel(self):
@@ -1676,8 +1709,49 @@ class App(tk.Tk):
         self.team_title.config(text=self.tlistbox.get(self.tlistbox.curselection()[0]))
         self.team_grid.load(vals)
         tid = tm.get(row, "ID")
-        names = [l.split("  [")[0] for l, r in self.roster.rows.items() if self.roster.p.get(r, "TeamId") == tid]
-        self.team_players.config(text="Players: " + ", ".join(sorted(names)))
+        self.fill_team_players(tid)
+
+    def fill_team_players(self, tid):
+        r = self.roster
+        self.team_plist.delete(0, "end")
+        for label in sorted((l for l, x in r.rows.items() if r.p.get(x, "TeamId") == tid), key=str.lower):
+            self.team_plist.insert("end", label)
+        teams = [r.teams[k] for k in sorted(r.teams)]
+        self.team_move_to["values"] = teams
+        if not self.team_move_to.get():
+            self.team_move_to.set(r.teams.get(99, ""))
+        self.team_add_pick["values"] = sorted((l for l, x in r.rows.items() if r.p.get(x, "TeamId") != tid), key=str.lower)
+
+    def _team_id_of(self, label):
+        return int(label.split()[0])
+
+    def team_move_out(self):
+        s = self.team_plist.curselection()
+        dest = self.team_move_to.get()
+        if not s or not dest:
+            return
+        label = self.team_plist.get(s[0])
+        self.roster.p.set(self.roster.rows[label], "TeamId", self._team_id_of(dest))
+        self.roster.refresh_rows()
+        self.after_team_change("%s moved to %s (not saved)" % (label.split("  [")[0], dest))
+
+    def team_add_in(self):
+        row = self.team_sel()
+        label = self.team_add_pick.get()
+        if row is None or not label or label not in self.roster.rows:
+            return
+        tid = self.roster.tm.get(row, "ID")
+        self.roster.p.set(self.roster.rows[label], "TeamId", tid)
+        self.roster.refresh_rows()
+        self.team_add_pick.set("")
+        self.after_team_change("%s added to %s (not saved)" % (label.split("  [")[0], self.roster.teams.get(tid, tid)))
+
+    def after_team_change(self, msg):
+        row = self.team_sel()
+        if row is not None:
+            self.fill_team_players(self.roster.tm.get(row, "ID"))
+        self.fill_players()
+        self.status.config(text=msg)
 
     def change_team(self, field, val):
         row = self.team_sel()
