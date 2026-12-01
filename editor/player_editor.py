@@ -1045,9 +1045,52 @@ class App(tk.Tk):
         ttk.Label(tab, text="Music", font=("Segoe UI", 12, "bold")).pack(anchor="w")
         ttk.Label(tab, text="Tick the songs to play. Save writes them to the game and to your progress saves "
                   "(each save is backed up first; have the game closed).", foreground="#888").pack(anchor="w", pady=(0, 6))
+        # Title song: any audio file as the title screen's music, natively (intro_song.py).
+        tf = ttk.LabelFrame(tab, text="Title song", padding=6)
+        tf.pack(anchor="w", fill="x", pady=(0, 6))
+        ttk.Label(tf, text="Play your own track on the title screen of the game or mod open here (MP3, WAV, "
+                  "FLAC...). It loops the whole track. Have the game closed; takes a few seconds.",
+                  foreground="#888").pack(anchor="w")
+        bar = ttk.Frame(tf)
+        bar.pack(anchor="w", pady=(4, 0))
+        ttk.Button(bar, text="Use my own track...", command=self.pick_title_song).pack(side="left")
+        ttk.Button(bar, text="Game's own", command=self.restore_title_song).pack(side="left", padx=6)
+        self.title_song_note = ttk.Label(bar, text="", foreground="#888")
+        self.title_song_note.pack(side="left", padx=6)
         self.music_frame = ttk.Frame(tab)
         self.music_frame.pack(anchor="w", fill="x")
         self.music_vars = {}
+
+    def _title_song_job(self, work, done_text, saves_on=True):
+        import threading
+        import intro_song
+        root, mod = self.game_root(), self.mod_id()
+        meta = self.db_meta()
+
+        def run():
+            try:
+                work(intro_song, root)
+                if saves_on:   # (the saves keep their own copy of the soundtrack table)
+                    intro_song.set_title_in_saves(GAME, mod, meta, on=True)
+                self.after(0, lambda: (self.title_song_note.config(text=done_text), self.status.config(text=done_text),
+                                       self.fill_music()))
+            except Exception as ex:
+                self.after(0, lambda ex=ex: messagebox.showerror("Title song", str(ex)))
+        self.title_song_note.config(text="Working...")
+        threading.Thread(target=run, daemon=True).start()
+
+    def pick_title_song(self):
+        from tkinter import filedialog
+        path = filedialog.askopenfilename(title="Title song", filetypes=[
+            ("Audio", "*.mp3 *.wav *.flac *.ogg *.m4a *.aac *.wma"), ("All files", "*.*")])
+        if path:
+            name = os.path.basename(path)
+            self._title_song_job(lambda m, root: m.set_intro(root, path, say=lambda s: None),
+                                 "Title song: %s (from the next launch)" % name)
+
+    def restore_title_song(self):
+        self._title_song_job(lambda m, root: m.restore(root, say=lambda s: None),
+                             "Title song: the game's own again (from the next launch)", saves_on=False)
 
     def db_meta(self):
         meta = os.path.join(self.game_root(), DB_REL, "bounce-meta.xml")
