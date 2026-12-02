@@ -130,6 +130,52 @@ def all_models(m):
 ROSTER_UPDATE = "rend_roster_update_big.ast"
 
 
+def game_names(root):
+    """Names the game itself uses, for hashes our names list doesn't know: every player's model
+    (AttribKey, ReflectionKey) in this game/mod's database and the base game's, and every
+    texture entry of the player archive and the roster update."""
+    from bgfa import Archive
+    pe = _pe()
+    out = set()
+    for r_root in {root, pe.GAME}:
+        try:
+            r = pe.Roster(r_root)
+        except Exception:
+            continue
+        for x in r.p.t.rows():
+            for f in ("AttribKey", "ReflectionKey"):
+                v = str(r.p.get(x, f)).strip().lower()
+                if v:
+                    out.add(v)
+    for path in (os.path.join(root, PLAYER_TEX), os.path.join(root, ROSTER_UPDATE)):
+        if os.path.exists(path):
+            out.update(e["name"].lower() for e in Archive(path).entries)
+    return out
+
+
+def learn_names(m, root):
+    """Teach a Model the game's own names (see game_names) and index it again."""
+    from vlthash import hash32
+    pe = _pe()
+    new = {hash32(n): n for n in game_names(root)}
+    added = {h: n for h, n in new.items() if h not in m.v.names}
+    if not added:
+        return
+    m.v.names.update(added)
+    m.players = {}
+    for _k, t, _s, off in m.v.exports:
+        if t != pe.T_COLL:
+            continue
+        key, ck = struct.unpack_from(">II", m.v.vlt, off)
+        if ck == pe.PLAYER_CLASS:
+            lay = m.v.ptr.get(off + 0x1C)
+            name = m.v.n(key)
+            if lay is not None and not name.endswith("_r"):
+                m.players[name] = lay
+    if hasattr(m, "coll_off"):
+        del m.coll_off
+
+
 class ModelFile:
     """The ATTRIBDB the game builds players from: a mod's roster update carries its own copy
     (entry ATTRIBDB_BIG of rend_roster_update_big.ast beside data/), and then that one is used;
@@ -147,8 +193,10 @@ class ModelFile:
                 path = os.path.join(self.tmp, "attribdb_big.ast")
                 open(path, "wb").write(a.read(a.entries[0]))
                 self.m = pe.Model(path)
+                learn_names(self.m, root)
                 return
         self.m = pe.Model(os.path.join(root, pe.REL))
+        learn_names(self.m, root)
 
     def save(self):
         if not self.m.dirty():
@@ -253,6 +301,78 @@ class Pictures:
         return None
 
 
+FE_TEX = os.path.join(BIGS, "fecro_big.ast")
+
+
+def stock_names():
+    """{player ID: last name} in the base game."""
+    pe = _pe()
+    r = pe.Roster(pe.GAME)
+    return {r.p.get(x, "ID"): str(r.p.get(x, "LastName")).strip() for x in r.p.t.rows()}
+
+
+def stock_keys():
+    """{player ID: model name} in the base game - the HUD's name picture for a player number is
+    <that model>_NAME_TEX."""
+    pe = _pe()
+    r = pe.Roster(pe.GAME)
+    return {r.p.get(x, "ID"): str(r.p.get(x, "AttribKey")).lower() for x in r.p.t.rows()}
+
+
+class Faces:
+    """A game/mod's player portraits (PLSH_<number>, front end) and name pictures
+    (<model>_NAME_TEX, HUD): the roster update's own first, then fecro_big / ge_hud_big."""
+
+    def __init__(self, root):
+        import textures
+        self.fe = textures.TexArchive(os.path.join(root, FE_TEX))
+        self.fen = tex_index(self.fe)
+        self.hud = textures.TexArchive(os.path.join(root, HUD_TEX))
+        self.hudn = tex_index(self.hud)
+        self.ru = Pictures.__new__(Pictures)
+        self.ru.ru, self.ru.ru_entries = None, {}
+        ru = os.path.join(root, ROSTER_UPDATE)
+        if os.path.exists(ru):
+            from bgfa import Archive
+            self.ru.ru = Archive(ru)
+            self.ru.ru_entries = {e["name"].lower(): e for e in self.ru.ru.entries}
+
+    def _get(self, name, ta, idx):
+        import attribdb_io
+        n = name.lower()
+        if n in self.ru.ru_entries:
+            return _tex_image(attribdb_io.read_entry(self.ru.ru, self.ru.ru_entries[n]))
+        if n in idx:
+            return _tex_image(ta.blob(idx[n][0]))
+        return None
+
+    def portrait(self, number):
+        return self._get("plsh_%d" % number, self.fe, self.fen)
+
+    def label(self, number):
+        """The team-select name label (PLYN_<number>, 256 x 32)."""
+        return self._get("plyn_%d" % number, self.fe, self.fen)
+
+    def fe_picture(self, name):
+        return self._get(name, self.fe, self.fen)
+
+    def team_pictures(self, number):
+        """{kind: picture} - the front end's pictures for team number (AssetID): TMLG logo, TMPN
+        LED panel, TMSI select tile, ... (TM<kind>_<number>)."""
+        out = {}
+        names = set(self.fen) | set(self.ru.ru_entries)
+        for n in sorted(names):
+            m = re.match(r"(tm[a-z0-9]+)_%d$" % number, n)
+            if m:
+                img = self.fe_picture(n)
+                if img is not None:
+                    out[m.group(1)] = img
+        return out
+
+    def name_picture(self, name):
+        return self._get(name, self.hud, self.hudn)
+
+
 class BaseGame:
     """The base game's own player pictures (ge_player_big.ast, and dlc_textures/*.dds beside it),
     which a pack names ("game:larry_bird_home_head_dif") instead of carrying a copy."""
@@ -293,7 +413,13 @@ class BaseGame:
         stock = ta.blob(idx[name.lower()][0])
         return stock == blob or same_picture(_tex_image(stock), blob)
 
-    _model = _models = _names = None
+    _model = _models = _names = _faces = None
+
+    @classmethod
+    def faces(cls):
+        if cls._faces is None:
+            cls._faces = Faces(_pe().GAME)
+        return cls._faces
 
     @classmethod
     def look(cls, key):
@@ -384,6 +510,9 @@ def export(root, team_id, out, say=print, game_players=False):
     models = all_models(m)
     m.players.update(models)
     pics = Pictures(root)
+    faces = Faces(root)
+    skeys = stock_keys()
+    snames = stock_names()
     pu = r.db.tables["playerunlocks"]
     files = {}            # path in the pack -> bytes
     by_picture = {}       # picture hash -> path (one file per picture)
@@ -427,6 +556,40 @@ def export(root, team_id, out, say=print, game_players=False):
             folder += "_2"
         used_names.add(folder)
         p = {"name": name, "fields": fields}
+        number = r.p.get(row, "AssetID")
+        img = faces.portrait(number)
+        if img is not None:
+            p["portrait"] = (GAME_REF + "plsh_%d" % number) if same_image(img, BaseGame.faces().portrait(number)) \
+                else "players/%s/portrait.png" % folder
+            if not p["portrait"].startswith(GAME_REF):
+                files[p["portrait"]] = png_bytes(img)
+        # The HUD's name picture for this number: the game's own player's at that number (a mod
+        # repaints it). Still the stock picture of a texture named after someone else - another
+        # man's name - or none: painted from his last name instead.
+        nt = (skeys[number] + "_name_tex") if number in skeys else None
+        img = faces.name_picture(nt) if nt else None
+        last = str(fields.get("LastName", "")).strip()
+        stock = BaseGame.faces().name_picture(nt) if nt else None
+        someone_else = slug(last) not in slug(snames.get(number, ""))
+        if img is not None and same_image(img, stock) and someone_else:
+            img = None
+        if img is None and last:
+            import namepic
+            img = namepic.paint(last)
+            nt = None
+        if img is not None:
+            p["name_picture"] = (GAME_REF + nt) if nt and same_image(img, stock) else "players/%s/name.png" % folder
+            if not p["name_picture"].startswith(GAME_REF):
+                files[p["name_picture"]] = png_bytes(img)
+        img = faces.label(number)
+        lstock = BaseGame.faces().label(number)
+        if (img is None or (same_image(img, lstock) and someone_else)) and last:
+            import namepic
+            img = namepic.paint(last, (256, 32))
+        if img is not None:
+            p["label"] = (GAME_REF + "plyn_%d" % number) if same_image(img, lstock) else "players/%s/label.png" % folder
+            if not p["label"].startswith(GAME_REF):
+                files[p["label"]] = png_bytes(img)
         if row < pu.count:
             p["unlocked"] = pu.get(row, "Unlocked")
         key = r.p.get(row, "AttribKey")
@@ -472,6 +635,14 @@ def export(root, team_id, out, say=print, game_players=False):
             notes.append("%s: DLC model %s (named: needs the DLC)" % (name, key))
         players.append(p)
     art = {}
+    tnum = r.tm.get(trow, "AssetID")
+    for kind, img in faces.team_pictures(tnum).items():
+        stock = BaseGame.faces().fe_picture("%s_%d" % (kind, tnum))
+        if same_image(img, stock):
+            art["fe_" + kind] = GAME_REF + "%s_%d" % (kind, tnum)
+        else:
+            art["fe_" + kind] = "art/fe_%s.png" % kind
+            files[art["fe_" + kind]] = png_bytes(img)
     s = art_sets().get(r.tm.get(trow, "RenderAssetID"))
     if s:
         ht = textures.TexArchive(os.path.join(root, HUD_TEX))
@@ -533,6 +704,15 @@ class Pack:
 
     def image(self, p):
         from PIL import Image
+        if p.startswith(GAME_REF + "plsh_") or p.startswith(GAME_REF + "plyn_") or \
+                re.match(r"tm[a-z0-9]+_\d+$", p[len(GAME_REF):] if p.startswith(GAME_REF) else ""):
+            img = BaseGame.faces().fe_picture(p[len(GAME_REF):])
+        elif p.endswith("_name_tex") and p.startswith(GAME_REF):
+            img = BaseGame.faces().name_picture(p[len(GAME_REF):])
+        else:
+            img = None
+        if img is not None:
+            return img
         if p.startswith(GAME_REF):
             img = BaseGame.picture(p[len(GAME_REF):])
             if img is None:
@@ -590,6 +770,10 @@ class Game:
         self.ht = textures.TexArchive(os.path.join(root, HUD_TEX))
         self.htn = tex_index(self.ht)
         self.sets = art_sets(self.htn)
+        self.fe = textures.TexArchive(os.path.join(root, FE_TEX))
+        self.fen = tex_index(self.fe)
+        self.skeys = stock_keys()
+        self.numbers_taken = set()
         self.codes = speech_codes()
         self.sounds = []            # (line category, sound file bytes, name)
         self.changed_teams = set()
@@ -802,9 +986,14 @@ class Game:
                    str(p.get("fields", {}).get("LastName", "")).strip().lower())
             if who in own_ids:
                 r.p.set(row, "AssetID", own_ids[who])
-            elif "AssetID" in p.get("fields", {}):
-                report.append("  %s: not in this game - portrait and name picture are AssetID %s's"
-                              % (p["name"], p["fields"]["AssetID"]))
+            else:
+                n = self._own_number(p, pack, gone, rows)
+                if n is not None:
+                    r.p.set(row, "AssetID", n)
+                    report.append("  %s: player number %d (portrait, name picture)" % (p["name"], n))
+                elif "AssetID" in p.get("fields", {}):
+                    report.append("  %s: no free player number - portrait and name picture are number %s's"
+                                  % (p["name"], p["fields"]["AssetID"]))
             r.p.set(row, "Deleted", 0)
             r.p.set(row, "TeamId", team_id)
             r.p.set(row, "AttribKey", d)
@@ -832,6 +1021,18 @@ class Game:
                         i, w, h, _f = self.htn[n]
                         self.ht.pending[i] = to_entry(pack.image(path), self.ht.blob(i), w, h)
                 report.append("  team art: set %d (%s)" % (render, self.sets[render]))
+        # The front end's team pictures (logo, LED panel, select tile...) go by the team's AssetID.
+        tnum, wrote = r.tm.get(trow, "AssetID"), 0
+        for word, path in pack.meta.get("art", {}).items():
+            if not word.startswith("fe_") or not pack.has(path):
+                continue
+            n = "%s_%d" % (word[3:], tnum)
+            if n in self.fen and n not in self._ru_all():
+                i, w, h, _f = self.fen[n]
+                self.fe.pending[i] = to_entry(pack.image(path), self.fe.blob(i), w, h)
+                wrote += 1
+        if wrote:
+            report.append("  front-end team pictures: %d (team number %d)" % (wrote, tnum))
         # Announcer calls: this team's set unless shared, then a special set no team uses.
         snd = {k: v for k, v in pack.meta.get("sounds", {}).items() if v and k in SOUNDS}
         if snd:
@@ -854,7 +1055,49 @@ class Game:
         for line in report:
             self.say(line)
 
+    def _own_number(self, p, pack, gone, rows):
+        """A player number (AssetID) nobody staying in the game shows, whose portrait and name
+        picture this import can repaint with the pack's - taken from the players leaving (or
+        whose rows are reused). None if the pack has neither picture or no number is free."""
+        r = self.r
+        if not (p.get("portrait") or p.get("name_picture") or p.get("label")):
+            return None
+        leaving = set(gone) | set(rows)
+        staying = {r.p.get(x, "AssetID") for x in self.live() if x not in leaving}
+        ru = self._ru_all()
+        for x in list(gone) + list(rows):
+            n = r.p.get(x, "AssetID")
+            if n in staying or n in self.numbers_taken or ("plsh_%d" % n) in ru:
+                continue
+            key = self.skeys.get(n)
+            nt = (key + "_name_tex") if key else None
+            if ("plsh_%d" % n) not in self.fen or (p.get("name_picture") and (
+                    not nt or nt not in self.htn or nt in ru)):
+                continue
+            self.numbers_taken.add(n)
+            if p.get("portrait") and pack.has(p["portrait"]):
+                i, w, h, _f = self.fen["plsh_%d" % n]
+                self.fe.pending[i] = to_entry(pack.image(p["portrait"]), self.fe.blob(i), w, h)
+            if p.get("name_picture") and pack.has(p["name_picture"]):
+                i, w, h, _f = self.htn[nt]
+                self.ht.pending[i] = to_entry(pack.image(p["name_picture"]), self.ht.blob(i), w, h)
+            lab = "plyn_%d" % n
+            if p.get("label") and pack.has(p["label"]) and lab in self.fen and lab not in ru:
+                i, w, h, _f = self.fen[lab]
+                self.fe.pending[i] = to_entry(pack.image(p["label"]), self.fe.blob(i), w, h)
+            return n
+        return None
+
+    def _ru_all(self):
+        if not hasattr(self, "_ru_names_all"):
+            from bgfa import Archive
+            ru = os.path.join(self.root, ROSTER_UPDATE)
+            self._ru_names_all = {e["name"].lower() for e in Archive(ru).entries} if os.path.exists(ru) else set()
+        return self._ru_names_all
+
     def save(self):
+        if self.fe.pending:
+            self.fe.save()
         if self.pt.pending:
             self.pt.save()
         if self.ht.pending:
