@@ -73,7 +73,11 @@ COLOURS = ("PrimaryColour", "SecondaryColour")
 # no files for, a match never finishes loading).
 # AssetID picks the team's other art (the logo panel behind players on the pause screen...): a
 # team keeps its slot's, unless another team shares it (then it follows the art set).
-SKIP_TEAM = {"ID", "RenderAssetID", "Abbreviation", "AssetID"}
+# Category and Division are the slot's too: NBA slots (0-29) are Category 0 in a division, the
+# extra slots Category 2 / Division 6 - shown on team select's second page (RB, More Teams). An
+# extra slot made Category 0 sits in the NBA grid, and choosing it crashes the game (the extra
+# slots have no team card, button or mini logo - TMCP / TMBT / TMMI - which the NBA grid loads).
+SKIP_TEAM = {"ID", "RenderAssetID", "Abbreviation", "AssetID", "Category", "Division"}
 SKIP_PLAYER = {"ID", "Deleted", "TeamId", "AttribKey", "ReflectionKey"}
 DONORS = [("Roswell alien", lambda key, team: key.startswith("roswell")),
           ("JAMbot", lambda key, team: key.startswith("jambot")),
@@ -416,7 +420,16 @@ class BaseGame:
         stock = ta.blob(idx[name.lower()][0])
         return stock == blob or same_picture(_tex_image(stock), blob)
 
-    _model = _models = _names = _faces = None
+    _model = _models = _names = _faces = _teams = None
+
+    @classmethod
+    def team_row(cls, team_id):
+        """The base game's team row for this slot: {field: value}, or None."""
+        if cls._teams is None:
+            pe = _pe()
+            r = pe.Roster(pe.GAME)
+            cls._teams = {r.tm.get(x, "ID"): {f: r.tm.get(x, f) for f in r.tm.t.longnames} for x in r.tm.t.rows()}
+        return cls._teams.get(team_id)
 
     @classmethod
     def faces(cls):
@@ -868,6 +881,7 @@ class Game:
         self.skeys = stock_keys()
         self.numbers_taken = set()
         self.report_extra = []
+        self.unlock_rows = set()
         self.codes = speech_codes()
         self.sounds = []            # (line category, sound file bytes, name)
         self.changed_teams = set()
@@ -1065,6 +1079,10 @@ class Game:
                         if c:
                             m.pack_set(play, slot, c)
         # The database.
+        stock = BaseGame.team_row(team_id)
+        for f in ("Category", "Division"):
+            if stock and f in stock:
+                r.tm.set(trow, f, stock[f])
         for f, v in pack.team.items():
             if f in SKIP_TEAM or f not in r.tm.t.longnames:
                 continue
@@ -1106,8 +1124,13 @@ class Game:
             r.p.set(row, "AttribKey", d)
             r.p.set(row, "ReflectionKey", p.get("dlc_reflection") or d if p.get("dlc_model") else
                     d + "_r" if d + "_r" in self.models else d)
-            if p.get("unlocked") is not None and row < pu.count:
-                pu.set(row, "Unlocked", p["unlocked"])
+            # imported players are playable: a locked one (a store legend the look came from)
+            # doesn't show - the game fills his place with player 0 (Joe Johnson)
+            if "Unlocked" in r.p.t.longnames:
+                r.p.set(row, "Unlocked", 1)
+            if row < pu.count:
+                pu.set(row, "Unlocked", 1)
+            self.unlock_rows.add(row)
         for x in gone:
             if x not in rows:
                 r.p.set(x, "Deleted", 1)
@@ -1302,6 +1325,12 @@ class Game:
                             v = src.get(rows[tid], src.longnames[f])
                             if dst.get(x, dst.longnames[f]) != v:
                                 dst.set(x, dst.longnames[f], v)
+            if "playerunlocks" in ps.db.tables:   # the saves' own copy of who is unlocked
+                su = ps.db.tables["playerunlocks"]
+                f = su.longnames.get("Unlocked", "Unlocked")
+                for row in self.unlock_rows:
+                    if row < su.count and su.get(row, f) != 1:
+                        su.set(row, f, 1)
             if ps.dirty():
                 ps.save(os.path.join(HERE, "..", "save_backups", mod_id))
                 n += 1
