@@ -14,6 +14,9 @@ A team folder:
   art/*.png            scoreboard plate, small logo, "... WINS!", intro LED panel, intro logo
   uniforms/*.png       jerseys and shoes (several players can share one file)
   players/<name>/*.png each player's head and body pictures
+  A picture the base game already has is named instead of copied: "game:player_home_shoes"
+  (a texture of data/xenon/bigs/ge_player_big.ast, or of dlc_textures/ beside data/); import
+  reads it from the game it goes into.
   sounds/*.wav         announcer calls for this team (optional): list them in team.json "sounds"
                        under team_select, intro_home, intro_away, tip_off, up_by, down_by, won,
                        lost - several files for one situation take turns (any format ffmpeg reads)
@@ -177,16 +180,59 @@ def to_entry(img, target_blob, w, h):
 
 
 def same_picture(img, blob):
-    import numpy as np
     import textures
     try:
         y = textures.to_image(blob).convert("RGBA")
     except Exception:
         return False
-    if y.size != img.size:
+    return same_image(img, y)
+
+
+def same_image(a, b):
+    """Two pictures alike (re-encoding a texture changes its bytes a little, not this)."""
+    import numpy as np
+    if a is None or b is None or a.size != b.size:
         return False
-    a = np.asarray(img.convert("RGBA"), dtype=np.int16)
-    return float(np.abs(a - np.asarray(y, dtype=np.int16)).mean()) < 1.5
+    x = np.asarray(a.convert("RGBA"), dtype=np.int16)
+    return float(np.abs(x - np.asarray(b.convert("RGBA"), dtype=np.int16)).mean()) < 1.5
+
+
+GAME_REF = "game:"
+
+
+class BaseGame:
+    """The base game's own player pictures (ge_player_big.ast, and dlc_textures/*.dds beside it),
+    which a pack names ("game:larry_bird_home_head_dif") instead of carrying a copy."""
+    _ta = _idx = None
+
+    @classmethod
+    def _load(cls):
+        if cls._ta is None:
+            import textures
+            pe = _pe()
+            cls._ta = textures.TexArchive(os.path.join(pe.GAME, PLAYER_TEX))
+            cls._idx = tex_index(cls._ta)
+        return cls._ta, cls._idx
+
+    @classmethod
+    def _dds(cls, name):
+        return os.path.join(_pe().GAME, "dlc_textures", name.lower() + ".dds")
+
+    @classmethod
+    def has(cls, name):
+        _ta, idx = cls._load()
+        return name.lower() in idx or os.path.exists(cls._dds(name))
+
+    @classmethod
+    def picture(cls, name):
+        import textures
+        from PIL import Image
+        ta, idx = cls._load()
+        if name.lower() in idx:
+            return textures.to_image(ta.blob(idx[name.lower()][0])).convert("RGBA")
+        if os.path.exists(cls._dds(name)):
+            return Image.open(cls._dds(name)).convert("RGBA")
+        return None
 
 
 # --------------------------------------------------------------------------------------- export
@@ -212,6 +258,9 @@ def export(root, team_id, out, say=print):
             notes.append("texture %s isn't in ge_player_big" % texname)
             return None
         img = textures.to_image(pt.blob(ptn[texname.lower()][0])).convert("RGBA")
+        # The base game's own picture (a stock shoe, a legend's face): named, not copied.
+        if same_image(img, BaseGame.picture(texname)):
+            return GAME_REF + texname.lower()
         # Uniforms shared by several players are one file; each player's own pictures are theirs.
         h = hashlib.md5(img.tobytes()).hexdigest() if path.startswith("uniforms/") else path
         if h not in by_picture:
@@ -326,7 +375,15 @@ class Pack:
 
     def image(self, p):
         from PIL import Image
+        if p.startswith(GAME_REF):
+            img = BaseGame.picture(p[len(GAME_REF):])
+            if img is None:
+                raise ValueError("this game has no picture %s" % p)
+            return img
         return Image.open(io.BytesIO(self._read(p))).convert("RGBA")
+
+    def has(self, p):
+        return BaseGame.has(p[len(GAME_REF):]) if p.startswith(GAME_REF) else self.exists(p)
 
     def file(self, p):
         return self._read(p)
@@ -504,12 +561,12 @@ class Game:
         def place(path, prefer):
             if path in placed:
                 return placed[path]
-            if not pack.exists(path):
+            if not pack.has(path):
                 report.append("  missing picture %s" % path)
                 placed[path] = None
                 return None
             img = pack.image(path)
-            stem = os.path.splitext(os.path.basename(path))[0].lower()
+            stem = path[len(GAME_REF):].lower() if path.startswith(GAME_REF) else                 os.path.splitext(os.path.basename(path))[0].lower()
             if stem in self.ptn and same_picture(img, self.pt.blob(self.ptn[stem][0])):
                 placed[path] = stem                       # the game has this picture already
                 return stem
