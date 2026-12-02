@@ -1186,6 +1186,29 @@ class App(tk.Tk):
                 n += 1
         return n
 
+    def save_teams_to_saves(self):
+        """The progress saves keep their own copy of the team table (the game reads theirs): the
+        teams changed here are copied into them, every field. Returns how many saves changed."""
+        import savefile
+        src = self.roster.tm.t
+        rows = {src.get(r, src.longnames["ID"]): r for r in range(src.count)}
+        n = 0
+        for path in savefile.find_saves(self.game_root(), self.mod_id()):
+            ps = savefile.ProgressSave(path, self.db_meta())
+            dst = ps.db.tables["team"]
+            for r in range(dst.count):
+                tid = dst.get(r, dst.longnames["ID"])
+                if tid in self.teams_changed and tid in rows:
+                    for f in src.longnames:
+                        if f in dst.longnames:
+                            v = src.get(rows[tid], src.longnames[f])
+                            if dst.get(r, dst.longnames[f]) != v:
+                                dst.set(r, dst.longnames[f], v)
+            if ps.dirty():
+                ps.save(os.path.join(HERE, "..", "save_backups", self.mod_id()))
+                n += 1
+        return n
+
     def build_mods(self, tab):
         ttk.Label(tab, text="Modifications", font=("Segoe UI", 12, "bold")).pack(anchor="w")
         ttk.Label(tab, text="Changes to the game's start-up and menus. Each one is applied to the game "
@@ -1765,6 +1788,7 @@ class App(tk.Tk):
             if str(cur) == str(val):
                 return
             tm.set(row, field, val)
+            self.teams_changed.add(tm.get(row, "ID"))
             self.status.config(text="team %s -> %s (not saved)" % (field, val))
         except ValueError as ex:
             messagebox.showerror("Invalid value", str(ex))
@@ -1835,6 +1859,7 @@ class App(tk.Tk):
         self.fill_saves()
         self.fill_rules()
         self.music_dirty = False
+        self.teams_changed = set()
         self.fill_music()
         self.fill_mods()
         self.fill_advanced()
@@ -1865,6 +1890,10 @@ class App(tk.Tk):
                         self.music_table.set(r, "InPlayList", int(v.get()))
             if self.roster.dirty():
                 self.roster.save()
+            teams_note = ""
+            if self.teams_changed:
+                teams_note = " Team details also went into %d progress save(s)." % self.save_teams_to_saves()
+                self.teams_changed = set()
             if getattr(self, "music_dirty", False):
                 n = self.save_music_to_saves()
                 self.music_dirty = False
@@ -1876,7 +1905,7 @@ class App(tk.Tk):
         except Exception as ex:
             messagebox.showerror("Save failed", str(ex))
             return
-        self.status.config(text="Saved. Restart the game (or reload the mod) to see it.")
+        self.status.config(text="Saved. Restart the game (or reload the mod) to see it." + teams_note)
 
     def restore(self):
         if not self.model:
