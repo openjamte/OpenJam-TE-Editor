@@ -5,6 +5,9 @@ game/mod - into an empty team slot, or in place of a team.
     python teampack.py export ROOT TEAM_ID OUT_FOLDER_OR.jamteam [--game-players | --game-players-same]
     python teampack.py import ROOT PACK [PACK ...] [--over TEAM_ID] [--auto-room] [--dry-run]
     python teampack.py room ROOT          (empty team slots, and who could make room)
+    python teampack.py new OUT "City" "Name" SHORT "#PRIMARY" "#SECONDARY" "Player, New Name=Player" [LOGO]
+                                         (a new team folder: art and jerseys made from the colours
+                                          and logo, players the game has or new ones based on them)
 
 ROOT is the base game folder or a mod's root. A PACK is a team folder, a .jamteam (the same
 folder zipped) or a folder of those.
@@ -677,6 +680,89 @@ def export(root, team_id, out, say=print, game_players=False):
     return meta
 
 
+# ------------------------------------------------------------------------------------ new team
+def new_team(out, city, name, short, primary, secondary, players, logo=None, say=print):
+    """A new team folder: the team (based on the base game's Miami Heat row: arena, division...),
+    all its pictures and two jerseys in its colours (teamart.py), and players - each "Name" of a
+    player the game has (his look and ratings), or "New Name=Player" (a new player with that
+    player's look and ratings, to edit). Returns the problems (names not found)."""
+    import teamart
+    from PIL import Image
+    pe = _pe()
+    r = pe.Roster(pe.GAME)
+    by_name = {}
+    for x in sorted(r.p.t.rows(), key=lambda y: r.p.get(y, "ID")):
+        if r.p.get(x, "Deleted"):
+            continue
+        full = ("%s %s" % (r.p.get(x, "FirstName"), r.p.get(x, "LastName"))).strip().lower()
+        by_name.setdefault(" ".join(full.split()), x)
+    trow = next(x for x in r.tm.t.rows() if r.tm.get(x, "ID") == 14)
+    team = {}
+    for f in [f for f in pe.TEAM_FIELDS if f in r.tm.t.longnames]:
+        if f in SKIP_TEAM:
+            continue
+        v = r.tm.get(trow, f)
+        team[f] = "#%06X" % v if f in COLOURS else v
+    team.update({"City": city, "Name": name, "PrimaryColour": primary.upper(), "SecondaryColour": secondary.upper(),
+                 "Unlocked": 1})
+    os.makedirs(os.path.join(out, "art"), exist_ok=True)
+    os.makedirs(os.path.join(out, "uniforms"), exist_ok=True)
+    os.makedirs(os.path.join(out, "players"), exist_ok=True)
+    os.makedirs(os.path.join(out, "sounds"), exist_ok=True)
+    logo_img = Image.open(logo).convert("RGBA") if logo else None
+    art = {}
+    for k, img in teamart.make(city, name, short, primary, secondary, logo_img).items():
+        img.save(os.path.join(out, "art", k + ".png"))
+        art[k] = "art/%s.png" % k
+    if logo_img is not None:
+        logo_img.save(os.path.join(out, "art", "emblem.png"))
+    home, away = teamart.jerseys(primary, secondary, short)
+    home.save(os.path.join(out, "uniforms", "home_jersey.png"))
+    away.save(os.path.join(out, "uniforms", "away_jersey.png"))
+    problems, plist = [], []
+    order = [f for f in pe.DETAILS + pe.RATINGS + pe.PACKAGES if f in r.p.t.longnames]
+    order += sorted(f for f in r.p.t.longnames if f not in order)
+    for k, entry in enumerate(players):
+        new_name, _, like = entry.partition("=")
+        like = (like or new_name).strip()
+        x = by_name.get(" ".join(like.lower().split()))
+        if x is None:
+            problems.append("no player named %r in the game" % like)
+            continue
+        fields = {f: r.p.get(x, f) for f in order if f not in SKIP_PLAYER}
+        first, _, last = new_name.strip().partition(" ")
+        if "=" in entry:
+            fields["FirstName"], fields["LastName"] = first, last or first
+        fields["RosterPosition"] = k
+        key = r.p.get(x, "AttribKey")
+        look = BaseGame.look(key)
+        n = len(look[1]) if look else 2
+        # uniform 0 is the away one in the game's packs, 1 the home one
+        unis = [{"jersey": "uniforms/away_jersey.png"}, {"jersey": "uniforms/home_jersey.png"}][:max(1, n)]
+        p = {"name": ("%s %s" % (fields.get("FirstName", ""), fields.get("LastName", ""))).strip(),
+             "game_player": key, "fields": fields, "uniforms": unis}
+        if "=" in entry:      # a new man: his own name pictures (the look's portrait for now)
+            import namepic
+            folder = os.path.join(out, "players", slug(p["name"]))
+            os.makedirs(folder, exist_ok=True)
+            namepic.paint(fields["LastName"]).save(os.path.join(folder, "name.png"))
+            namepic.paint(fields["LastName"], (256, 32)).save(os.path.join(folder, "label.png"))
+            p["name_picture"] = "players/%s/name.png" % slug(p["name"])
+            p["label"] = "players/%s/label.png" % slug(p["name"])
+            p["portrait"] = GAME_REF + "plsh_%d" % r.p.get(x, "AssetID")
+            p["fields"]["AssetID"] = -1          # (a number of his own is found on import)
+        plist.append(p)
+    meta = {"format": FORMAT, "team": team, "art": art, "players": plist, "sounds": {k: [] for k in SOUNDS},
+            "about": "Made with teampack.py new. Edit anything: team.json, the pictures in art/ and "
+                     "uniforms/ (any size), add players (a \"game_player\" takes a game player's look; "
+                     "give \"uniforms\" pictures or \"model\" values of your own to override)."}
+    open(os.path.join(out, "team.json"), "w").write(json.dumps(meta, indent=2))
+    say("New team %s %s: %d players, %d pictures -> %s" % (city, name, len(plist), len(art) + 2, out))
+    for pr in problems:
+        say("  " + pr)
+    return problems
+
+
 # ------------------------------------------------------------------------------------- packs
 class Pack:
     """A team folder or a .jamteam (zip)."""
@@ -721,7 +807,14 @@ class Pack:
         return Image.open(io.BytesIO(self._read(p))).convert("RGBA")
 
     def has(self, p):
-        return BaseGame.has(p[len(GAME_REF):]) if p.startswith(GAME_REF) else self.exists(p)
+        if p.startswith(GAME_REF):
+            n = p[len(GAME_REF):]
+            if n.startswith(("plsh_", "plyn_")) or re.match(r"tm[a-z0-9]+_\d+$", n):
+                return BaseGame.faces().fe_picture(n) is not None
+            if n.endswith("_name_tex"):
+                return BaseGame.faces().name_picture(n) is not None
+            return BaseGame.has(n)
+        return self.exists(p)
 
     def file(self, p):
         return self._read(p)
@@ -774,6 +867,7 @@ class Game:
         self.fen = tex_index(self.fe)
         self.skeys = stock_keys()
         self.numbers_taken = set()
+        self.report_extra = []
         self.codes = speech_codes()
         self.sounds = []            # (line category, sound file bytes, name)
         self.changed_teams = set()
@@ -866,6 +960,7 @@ class Game:
         """The players that would leave the game to make room for pack in team team_id.
         take: rows the user chose to make room; auto: take donors in order as needed.
         Raises NeedRoom when there isn't room and neither is given."""
+        self.auto = auto
         need_p, need_m, need_t = self.needs(pack)
         old = [x for x in self.live() if self.r.p.get(x, "TeamId") == team_id]
         donors = self.donors(team_id)
@@ -980,17 +1075,23 @@ class Game:
                 own_ids[who] = r.p.get(x, "AssetID")
         for p, d, row in zip(pack.players, given, rows):
             for f, v in p.get("fields", {}).items():
-                if f not in SKIP_PLAYER and f in r.p.t.longnames:
+                if f not in SKIP_PLAYER and f in r.p.t.longnames and not (f == "AssetID" and v == -1):
                     r.p.set(row, f, v)
             who = (str(p.get("fields", {}).get("FirstName", "")).strip().lower(),
                    str(p.get("fields", {}).get("LastName", "")).strip().lower())
-            if who in own_ids:
+            if who in own_ids and p.get("fields", {}).get("AssetID") != -1:
                 r.p.set(row, "AssetID", own_ids[who])
             else:
                 n = self._own_number(p, pack, gone, rows)
                 if n is not None:
                     r.p.set(row, "AssetID", n)
                     report.append("  %s: player number %d (portrait, name picture)" % (p["name"], n))
+                elif p.get("fields", {}).get("AssetID", -1) == -1:
+                    look = own_ids.get(tuple(str(p.get("game_player", "")).replace("_", " ").split(" ", 1)))                         if p.get("game_player") else None
+                    n = look if look is not None else 0
+                    r.p.set(row, "AssetID", n)
+                    report.append("  %s: no free player number - shows number %d's portrait and name "
+                                  "(allow making room to give him his own)" % (p["name"], n))
                 elif "AssetID" in p.get("fields", {}):
                     report.append("  %s: no free player number - portrait and name picture are number %s's"
                                   % (p["name"], p["fields"]["AssetID"]))
@@ -1049,6 +1150,8 @@ class Game:
                 report.append("  announcer: set %d (%s), %d recording(s)" % (sid, self.codes[sid],
                                                                          sum(len(v) for v in snd.values())))
         self.changed_teams.add(team_id)
+        report += self.report_extra
+        self.report_extra = []
         report.append("  %d players: %s" % (len(given), ", ".join(
             "%s (%s)" % (p["name"], d) for p, d in zip(pack.players, given))))
         self.report += report
@@ -1065,16 +1168,34 @@ class Game:
         leaving = set(gone) | set(rows)
         staying = {r.p.get(x, "AssetID") for x in self.live() if x not in leaving}
         ru = self._ru_all()
-        for x in list(gone) + list(rows):
-            n = r.p.get(x, "AssetID")
-            if n in staying or n in self.numbers_taken or ("plsh_%d" % n) in ru:
+        # numbers the players leaving show, then any no player in the game shows, then (room
+        # allowed) an alien's or JAMbot's - who then leaves the game
+        nums = [r.p.get(x, "AssetID") for x in list(gone) + list(rows)]
+        nums += sorted(n for n in self.skeys if n not in staying and n not in nums)
+        bots = {}
+        if getattr(self, "auto", False):
+            for x, kind in self.donors():
+                if kind in ("Roswell alien", "JAMbot") and x not in leaving:
+                    bots.setdefault(r.p.get(x, "AssetID"), []).append(x)
+        for n in nums + sorted(bots):
+            if n in self.numbers_taken or ("plsh_%d" % n) in ru:
+                continue
+            if n in staying and n not in bots:
+                continue
+            if n in bots and any(r.p.get(y, "AssetID") == n for y in self.live()
+                                 if y not in leaving and y not in bots[n]):
                 continue
             key = self.skeys.get(n)
             nt = (key + "_name_tex") if key else None
             if ("plsh_%d" % n) not in self.fen or (p.get("name_picture") and (
-                    not nt or nt not in self.htn or nt in ru)):
+                    not nt or nt not in self.htn or nt in ru)) or (p.get("label") and (
+                    ("plyn_%d" % n) not in self.fen or ("plyn_%d" % n) in ru)):
                 continue
             self.numbers_taken.add(n)
+            for y in bots.get(n, []):
+                if n not in [r.p.get(z, "AssetID") for z in list(gone) + list(rows)]:
+                    r.p.set(y, "Deleted", 1)
+                    self.report_extra.append("  made room (player number %d): %s" % (n, self.name(y)))
             if p.get("portrait") and pack.has(p["portrait"]):
                 i, w, h, _f = self.fen["plsh_%d" % n]
                 self.fe.pending[i] = to_entry(pack.image(p["portrait"]), self.fe.blob(i), w, h)
@@ -1207,6 +1328,10 @@ if __name__ == "__main__":
         over = int(a[a.index("--over") + 1]) if "--over" in a else None
         paths = [x for i, x in enumerate(a[2:], 2) if not x.startswith("--") and a[i - 1] != "--over"]
         import_packs(a[1], find_packs(paths), over=over, auto="--auto-room" in a, dry_run="--dry-run" in a)
+    elif a[:1] == ["new"]:
+        # new OUT "City" "Name" SHORT "#PRIMARY" "#SECONDARY" "Player, Player, New Name=Player" [LOGO]
+        new_team(a[1], a[2], a[3], a[4], a[5], a[6], [x.strip() for x in a[7].split(",") if x.strip()],
+                 a[8] if len(a) > 8 else None)
     elif a[:1] == ["room"]:
         g = Game(a[1])
         print("empty team slots:", [(t, g.team_label(t)) for t in g.empty_teams()])

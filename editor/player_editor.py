@@ -1719,6 +1719,7 @@ class App(tk.Tk):
         share.pack(anchor="w", pady=(10, 0))
         ttk.Button(share, text="Export this team...", command=self.export_team).pack(side="left")
         ttk.Button(share, text="Import teams...", command=self.import_teams).pack(side="left", padx=6)
+        ttk.Button(share, text="New team...", command=lambda: NewTeamDialog(self)).pack(side="left")
         ttk.Label(right, text="A team exports to a folder you can edit (team.json, pictures, sounds) and share; "
                   "import puts teams into empty slots or in place of teams you pick.", foreground="#888",
                   wraplength=560).pack(anchor="w")
@@ -2014,6 +2015,89 @@ class App(tk.Tk):
         if self.dirty() and not messagebox.askyesno("Unsaved", "Quit without saving?"):
             return
         self.destroy()
+
+
+class NewTeamDialog(tk.Toplevel):
+    """A new team folder: name, colours, an optional logo and players - teampack.new_team makes
+    the art and jerseys; then edit the folder as you like and Import it."""
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.app = app
+        self.title("New team")
+        self.transient(app)
+        f = ttk.Frame(self, padding=10)
+        f.pack(fill="both", expand=True)
+        self.vars = {}
+        rows = [("City", "Sydney"), ("Name", "Sharks"), ("Short (scoreboard, jersey)", "SYD")]
+        for i, (label, default) in enumerate(rows):
+            ttk.Label(f, text=label).grid(row=i, column=0, sticky="w", pady=2)
+            v = tk.StringVar(value=default)
+            ttk.Entry(f, textvariable=v, width=30).grid(row=i, column=1, sticky="w")
+            self.vars[label] = v
+        self.colours = {}
+        for j, (label, default) in enumerate((("Main colour", "#0B6E8C"), ("Second colour", "#F2A900"))):
+            r = len(rows) + j
+            ttk.Label(f, text=label).grid(row=r, column=0, sticky="w", pady=2)
+            v = tk.StringVar(value=default)
+            sw = tk.Label(f, width=4, bg=default, relief="groove")
+            sw.grid(row=r, column=1, sticky="w")
+            ttk.Button(f, text="Pick...", command=lambda v=v, sw=sw: self.pick(v, sw)).grid(row=r, column=1, padx=40,
+                                                                                           sticky="w")
+            self.colours[label] = v
+        r = len(rows) + 2
+        ttk.Label(f, text="Logo (optional, a PNG)").grid(row=r, column=0, sticky="w", pady=2)
+        self.logo = tk.StringVar()
+        ttk.Entry(f, textvariable=self.logo, width=30).grid(row=r, column=1, sticky="w")
+        ttk.Button(f, text="...", width=3, command=self.pick_logo).grid(row=r, column=2, sticky="w")
+        ttk.Label(f, text="Players (comma separated; the game's own by name, or New Name=Player for a new\n"
+                  "man with that player's look and ratings)").grid(row=r + 1, column=0, columnspan=3, sticky="w",
+                                                                   pady=(8, 0))
+        self.players = tk.Text(f, width=70, height=4, wrap="word")
+        self.players.insert("1.0", "Dirk Nowitzki, Steve Nash, Joe Smith=Kevin Garnett")
+        self.players.grid(row=r + 2, column=0, columnspan=3, sticky="we")
+        b = ttk.Frame(f)
+        b.grid(row=r + 3, column=0, columnspan=3, sticky="e", pady=(8, 0))
+        ttk.Button(b, text="Create...", command=self.create).pack(side="left")
+        ttk.Button(b, text="Close", command=self.destroy).pack(side="left", padx=6)
+
+    def pick(self, v, sw):
+        from tkinter import colorchooser
+        c = colorchooser.askcolor(v.get(), parent=self)[1]
+        if c:
+            v.set(c.upper())
+            sw.config(bg=c)
+
+    def pick_logo(self):
+        from tkinter import filedialog
+        pth = filedialog.askopenfilename(parent=self, filetypes=[("Pictures", "*.png *.jpg *.jpeg *.webp"),
+                                                                 ("All files", "*.*")])
+        if pth:
+            self.logo.set(pth)
+
+    def create(self):
+        from tkinter import filedialog
+        import teampack
+        city, name = self.vars["City"].get().strip(), self.vars["Name"].get().strip()
+        short = self.vars["Short (scoreboard, jersey)"].get().strip() or name[:3].upper()
+        parent = filedialog.askdirectory(parent=self, title="Make the team folder in...")
+        if not parent:
+            return
+        out = os.path.join(parent, teampack.slug("%s %s" % (city, name)))
+        if os.path.exists(out) and os.listdir(out) and not messagebox.askyesno(
+                "New team", "%s already exists. Write over it?" % out, parent=self):
+            return
+        players = [x.strip() for x in self.players.get("1.0", "end").replace("\n", ",").split(",") if x.strip()]
+        args = (out, city, name, short, self.colours["Main colour"].get(), self.colours["Second colour"].get(),
+                players, self.logo.get().strip() or None)
+
+        def done(problems):
+            msg = "Made %s.\n\nEdit team.json and the pictures there as you like (art/, uniforms/, " \
+                  "players/), then Import teams... to put it in a game or mod." % out
+            if problems:
+                msg += "\n\nNot found:\n" + "\n".join(problems)
+            messagebox.showinfo("New team", msg, parent=self)
+        self.app._job(lambda say: teampack.new_team(*args, say=say), done, "Making the team...")
 
 
 class ImportDialog(tk.Toplevel):
