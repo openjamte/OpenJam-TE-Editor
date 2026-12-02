@@ -5,7 +5,8 @@
 The files are hard links to the base game's (no disk space; every tool writes a new file and
 swaps it in, so changing the mod never changes the base game). Laid out like the mod manager's:
 mod.txt, saves.path (../../saves/ID), and a line in the base game's mods.list (LT+Y on the main
-menu, or --game_data_root=<the folder>, picks it). Backups (*.original, *.before-*) and the
+menu, or --game_data_root=<the folder>, picks it). The stock copies (*.original) come too - the
+restore and music tools build from them; other backups (*.before-*) and the
 player's own folders (mods, saves, logs, cache, the program) are not copied.
 """
 import os
@@ -16,7 +17,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, ".."))
 
 SKIP_DIRS = {"mods", "saves", "logs", "cache", "ui", "metadata"}
-SKIP_EXT = (".exe", ".dll", ".pdb", ".original", ".log", ".toml", ".bak", ".tmp", ".new")
+SKIP_EXT = (".exe", ".dll", ".pdb", ".log", ".toml", ".bak", ".tmp", ".new")
 
 
 def create(game, mod_id, name, say=print):

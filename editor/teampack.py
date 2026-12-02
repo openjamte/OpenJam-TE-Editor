@@ -1018,7 +1018,7 @@ class Game:
         rows = (list(gone) + r.free_slots())[:len(pack.players)]
         claimed, placed = set(), {}
 
-        def place(path, prefer):
+        def place(path, prefer, slot=None):
             if path in placed:
                 return placed[path]
             if not pack.has(path):
@@ -1037,7 +1037,16 @@ class Game:
                 placed[path] = stem                       # the game has this picture already
                 return stem
             same_size = [c for c in tex if self.ptn[c][1:3] == img.size]
-            for c in ([prefer] if prefer in tex else []) + same_size + tex:
+            order = ([prefer] if prefer in tex else []) + same_size + tex
+            # a face in a ..._HEAD_DIF texture, a body in a ..._BODY_DIF one: OpenJam's live player
+            # swap (the F10 character changer) finds players by their faces under those names
+            suffix = {"Head": "_head_dif", "Body": "_body_dif"}.get(slot)
+            if suffix:
+                order = [c for c in order if c.endswith(suffix)] + [c for c in order if not c.endswith(suffix)]
+            else:     # a jersey or shoes: not in a face / body texture (the swap would take it for one)
+                named = lambda c: c.endswith(("_head_dif", "_body_dif"))
+                order = [c for c in order if not named(c)] + [c for c in order if named(c)]
+            for c in order:
                 if c not in claimed and c in m.texture_hash:
                     claimed.add(c)
                     i, w, h, _f = self.ptn[c]
@@ -1075,7 +1084,7 @@ class Game:
                 play = dp[j][1]
                 for slot, word in SLOTS.items():
                     if uni.get(word):
-                        c = place(uni[word], m.pack_get(play, slot).lower())
+                        c = place(uni[word], m.pack_get(play, slot).lower(), slot)
                         if c:
                             m.pack_set(play, slot, c)
         # The database.

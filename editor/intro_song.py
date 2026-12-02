@@ -3,9 +3,9 @@ audio file, natively. usage: intro_song.py GAME_ROOT AUDIO_FILE   (or --restore 
 
 The title screen loops the title song's first two segments (0 and 1) of
 data/xenon/audio/music/pathfinder/main_stream.mus, timed by the durations in nbajam.mpf, and plays
-it only if the database's eatrax row 0 is in its playlist. So: the track goes into those two
-segments (music_replace.py --last-takes-rest), the map gets their new durations, and the row is
-switched on.
+it only if the database's eatrax row 0 is in its playlist; other screens loop one segment alone.
+So: the whole track goes into each of those two segments (music_replace.py --last-takes-rest), the
+map gets their new durations, and the row is switched on.
 
 Files are replaced, never written in place: a mod's files are hard links shared with the base game
 and the other mods. The first time, the originals are kept beside them (main_stream.mus.original
@@ -75,8 +75,16 @@ def set_intro(root, audio, say=print):
         raise RuntimeError(f"no Pathfinder music in {root}")
     mus_orig, mpf_orig = _keep(mus), _keep(mpf)
     say(f"Encoding {os.path.basename(audio)} for {root} ...")
-    subprocess.run([sys.executable, os.path.join(HERE, "music_replace.py"), mus_orig, mus + ".new", audio, "0", "1",
-                    "--last-takes-rest", "--mpf", mpf_orig, mpf + ".new"], check=True, capture_output=True, text=True)
+    # The whole track in BOTH of the song's first two segments: the title screen plays 0 then 1,
+    # but other screens loop one segment on its own - with the track only in segment 1 they
+    # repeated segment 0's first 2.8 s.
+    tool = os.path.join(HERE, "music_replace.py")
+    subprocess.run([sys.executable, tool, mus_orig, mus + ".half", audio, "0", "0", "--last-takes-rest",
+                    "--mpf", mpf_orig, mpf + ".half"], check=True, capture_output=True, text=True)
+    subprocess.run([sys.executable, tool, mus + ".half", mus + ".new", audio, "1", "1", "--last-takes-rest",
+                    "--mpf", mpf + ".half", mpf + ".new"], check=True, capture_output=True, text=True)
+    os.remove(mus + ".half")
+    os.remove(mpf + ".half")
     os.replace(mus + ".new", mus)
     os.replace(mpf + ".new", mpf)
     set_title_track_on(root, True)
