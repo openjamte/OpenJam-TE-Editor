@@ -151,6 +151,16 @@ def gradient(size, top, bottom):
     return g
 
 
+def light(c):
+    """Whether a colour is light (dark text reads better on it)."""
+    return (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) > 170
+
+
+def ink(c):
+    """Text colour for a background of colour c."""
+    return (20, 20, 28, 255) if light(c) else WHITE
+
+
 def dark(c, k):
     return tuple(int(v * k) for v in c[:3]) + (255,)
 
@@ -185,7 +195,8 @@ def make(city, name, short, primary, secondary, logo=None):
                               sd.split()[3]))
     out["fe_tmsd"] = sd
     out["fe_tmmi"] = fit(em, 256, 256, 0.55)
-    out["fe_tmpn"] = led(em, dark(p, 0.85), (512, 256), t.get("fe_tmpn"))
+    wall = dark(p, 0.85) if not light(p) else dark(s if not light(s) else (40, 40, 48), 0.8)
+    out["fe_tmpn"] = led(em, wall, (512, 256), t.get("fe_tmpn"))
     tile = gradient((128, 128), dark(p, 0.9), dark(p, 0.25))
     tile.alpha_composite(fit(logo, 128, 128, 0.85))
     out["fe_tmsi"] = framed(t["fe_tmsi"], tile) if "fe_tmsi" in t else tile
@@ -225,19 +236,20 @@ def make(city, name, short, primary, secondary, logo=None):
         out[key] = framed(t[key], bar) if key in t else bar
     # HUD (the match): scoreboard plate, small logo, "... WINS!", intro LED panel and logo
     plate = gradient((256, 64), dark(p, 1.0), dark(p, 0.45))
-    plate.alpha_composite(text_layer((256, 64), short.upper(), (40, 8, 216, 56), WHITE, stroke=2,
-                                     stroke_fill=s))
+    plate.alpha_composite(text_layer((256, 64), short.upper(), (40, 8, 216, 56), ink(p), stroke=2,
+                                     stroke_fill=s if light(p) != light(s) else ink(ink(p))))
     out["scoreboard"] = framed(t["scoreboard"], plate, 2) if "scoreboard" in t else plate
     small = gradient((128, 32), (250, 250, 250), (215, 215, 225))
-    small.alpha_composite(text_layer((128, 32), short.upper(), (14, 3, 114, 27), p))
+    small.alpha_composite(text_layer((128, 32), short.upper(), (14, 3, 114, 27), p if not light(p) else
+                                     (s if not light(s) else (20, 20, 28, 255))))
     out["logo"] = framed(t["logo"], small, 1) if "logo" in t else small
     wins = Image.new("RGBA", (1024, 256), (0, 0, 0, 0))
     wins.alpha_composite(text_layer((1024, 256), (name or city).upper(), (60, 10, 964, 120), WHITE, stroke=5,
-                                    stroke_fill=p, glow=(0, 0, 0, 200)))
+                                    stroke_fill=p if not light(p) else (20, 20, 28, 255), glow=(0, 0, 0, 200)))
     wins.alpha_composite(text_layer((1024, 256), "WINS!", (200, 130, 824, 246), s, stroke=5, stroke_fill=WHITE,
                                     glow=(0, 0, 0, 200)))
     out["wins"] = wins
-    out["intro_panel"] = led(em, dark(p, 0.85), (512, 256), t.get("intro_panel"))
+    out["intro_panel"] = led(em, wall, (512, 256), t.get("intro_panel"))
     out["intro_logo"] = fit(em, 512, 512, 0.9)
     return out
 
@@ -251,8 +263,20 @@ def jerseys(primary, secondary, wordmark):
     import teampack as tp
     p, s = np.array(rgb(primary)[:3], float), np.array(rgb(secondary)[:3], float)
     out = []
-    for name, body, trim, letters, outline in (("jam_current_home_cm", None, p, p, s),
-                                               ("jam_current_away_cm", p, s, (255, 255, 255), s)):
+    pc, sc = tuple(int(v) for v in p), tuple(int(v) for v in s)
+    dk, wh = np.array((20, 20, 28), float), np.array((255, 255, 255), float)
+    is_light = lambda c: light(tuple(int(v) for v in c))
+    # home: white body with the primary as trim (the secondary, or near-black, if the primary is
+    # light too); letters in the trim colour, outlined in the other colour
+    home_trim = p if not is_light(p) else (s if not is_light(s) else dk)
+    home_letters = home_trim
+    home_out = s if is_light(s) else wh
+    # away: primary body, secondary trim; letters white on a dark body, near-black on a light one
+    away_body, away_trim = p, s
+    away_letters = wh if not is_light(p) else dk
+    away_out = s if is_light(s) != is_light(away_letters) else (dk if is_light(away_letters) else wh)
+    for name, body, trim, letters, outline in (("jam_current_home_cm", None, home_trim, home_letters, home_out),
+                                               ("jam_current_away_cm", away_body, away_trim, away_letters, away_out)):
         src = tp.BaseGame.picture(name).convert("RGBA")
         a = np.asarray(src, float)
         rgb_, al = a[..., :3], a[..., 3:]
@@ -260,15 +284,18 @@ def jerseys(primary, secondary, wordmark):
         sat = np.where(mx > 0, (mx - mn) / np.maximum(mx, 1), 0)
         lum = rgb_.mean(-1)
         coloured = sat > 0.35                      # the jersey's blue (home trim / away body)
-        light = (sat <= 0.35) & (lum > 150)        # its white (home body / away trim)
+        whites = (sat <= 0.35) & (lum > 150)       # its white (home body / away trim)
         out_rgb = rgb_.copy()
         ref_c = lum[coloured].mean() if coloured.any() else 100
-        ref_l = lum[light].mean() if light.any() else 220
+        ref_l = lum[whites].mean() if whites.any() else 220
         if body is None:      # home: white body stays, blue trim -> primary
             out_rgb[coloured] = np.clip(trim * (lum[coloured] / ref_c)[:, None], 0, 255)
         else:                 # away: blue body -> primary, white trim -> secondary
-            out_rgb[coloured] = np.clip(body * (lum[coloured] / ref_c)[:, None] * 0.9, 0, 255)
-            out_rgb[light] = np.clip(trim * (lum[light] / ref_l)[:, None], 0, 255)
+            shade = lum[coloured] / ref_c
+            if is_light(body):        # a light body: the blue's folds, gentler (or they turn harsh)
+                shade = 0.78 + 0.22 * np.clip(shade, 0, 1.4)
+            out_rgb[coloured] = np.clip(body * shade[:, None] * 0.97, 0, 255)
+            out_rgb[whites] = np.clip(trim * (lum[whites] / ref_l)[:, None], 0, 255)
         img = Image.fromarray(np.concatenate([out_rgb, al], -1).astype(np.uint8), "RGBA")
         img = _chest(img, wordmark, tuple(int(v) for v in letters) + (255,), tuple(int(v) for v in outline) + (255,))
         out.append(img)

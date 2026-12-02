@@ -1848,6 +1848,41 @@ class App(tk.Tk):
         self.status.config(text=title)
         threading.Thread(target=run, daemon=True).start()
 
+    def add_team_now(self, folder):
+        """Put a team folder into the open game/mod at once: an empty slot (room made from
+        aliens / JAMbots if needed); with no empty slot, the Import dialog to pick a team."""
+        import teampack
+        if not self.model:
+            messagebox.showinfo("Add team", "Made %s. Pick a game or mod, then Import teams..." % folder)
+            return
+        if self.dirty():
+            messagebox.showinfo("Add team", "Made %s.\nSave (or reload) your changes, then Import teams... "
+                                "to add it." % folder)
+            return
+        pack = teampack.Pack(folder)
+        root = self.game_root()
+
+        def work(say):
+            g = teampack.Game(root, say=lambda t: None)
+            empty = g.empty_teams()
+            if not empty:
+                return None
+            g.put(pack, empty[0], g.plan(pack, empty[0], auto=True))
+            g.save()
+            return g.report
+
+        def done(report):
+            if report is None:
+                ImportDialog(self, [pack])
+                return
+            where = self.tlist[self.target.current()][0]
+            self.model = self.roster = self.ruleset = self.ant = None
+            self.load()
+            messagebox.showinfo("Add team", "%s is in %s now (it shows from the game's next start).\n\n%s\n\n"
+                                "Its folder stays at %s: edit it and Import again to update the team."
+                                % (pack.title, where, "\n".join(report), folder))
+        self._job(work, done, "Adding %s..." % pack.title)
+
     def import_teams(self):
         import teampack
         from tkinter import filedialog
@@ -2050,16 +2085,63 @@ class NewTeamDialog(tk.Toplevel):
         self.logo = tk.StringVar()
         ttk.Entry(f, textvariable=self.logo, width=30).grid(row=r, column=1, sticky="w")
         ttk.Button(f, text="...", width=3, command=self.pick_logo).grid(row=r, column=2, sticky="w")
-        ttk.Label(f, text="Players (comma separated; the game's own by name, or New Name=Player for a new\n"
-                  "man with that player's look and ratings)").grid(row=r + 1, column=0, columnspan=3, sticky="w",
-                                                                   pady=(8, 0))
-        self.players = tk.Text(f, width=70, height=4, wrap="word")
-        self.players.insert("1.0", "Dirk Nowitzki, Steve Nash, Joe Smith=Kevin Garnett")
-        self.players.grid(row=r + 2, column=0, columnspan=3, sticky="we")
+        pf = ttk.LabelFrame(f, text="Players", padding=6)
+        pf.grid(row=r + 1, column=0, columnspan=3, sticky="we", pady=(8, 0))
+        ttk.Label(pf, text="Based on (a player in the game - type to search):").grid(row=0, column=0, sticky="w")
+        self.all_players = self._game_players()
+        self.base_pick = ttk.Combobox(pf, width=34, values=self.all_players)
+        self.base_pick.grid(row=1, column=0, sticky="w")
+        self.base_pick.bind("<KeyRelease>", self._filter)
+        ttk.Label(pf, text="New player's name (empty: use him as he is):").grid(row=0, column=1, sticky="w",
+                                                                                padx=(10, 0))
+        self.new_name = tk.StringVar()
+        ttk.Entry(pf, textvariable=self.new_name, width=26).grid(row=1, column=1, sticky="w", padx=(10, 0))
+        ttk.Button(pf, text="Add", command=self.add_player).grid(row=1, column=2, padx=6)
+        self.plist = tk.Listbox(pf, width=70, height=6)
+        self.plist.grid(row=2, column=0, columnspan=2, sticky="we", pady=(6, 0))
+        ttk.Button(pf, text="Remove", command=self.remove_player).grid(row=2, column=2, sticky="n", padx=6, pady=(6, 0))
+        ttk.Label(pf, text="A new player gets the look, size and ratings of the one he's based on, and his own "
+                  "name; change his ratings and pictures in the team folder afterwards. At least 2 players.",
+                  foreground="#888", wraplength=520).grid(row=3, column=0, columnspan=3, sticky="w")
+        self.entries = []
         b = ttk.Frame(f)
         b.grid(row=r + 3, column=0, columnspan=3, sticky="e", pady=(8, 0))
-        ttk.Button(b, text="Create...", command=self.create).pack(side="left")
+        ttk.Button(b, text="Create and add", command=self.create).pack(side="left")
         ttk.Button(b, text="Close", command=self.destroy).pack(side="left", padx=6)
+
+    def _game_players(self):
+        import teampack
+        r = Roster(GAME)
+        names = set()
+        for x in r.p.t.rows():
+            if r.p.get(x, "Deleted"):
+                continue
+            n = " ".join(("%s %s" % (r.p.get(x, "FirstName"), r.p.get(x, "LastName"))).split())
+            if n and not str(r.p.get(x, "AttribKey")).startswith(("stickman", "jambot", "roswell")):
+                names.add(n)
+        return sorted(names, key=str.lower)
+
+    def _filter(self, _e=None):
+        t = self.base_pick.get().lower()
+        self.base_pick["values"] = [n for n in self.all_players if t in n.lower()] or self.all_players
+
+    def add_player(self):
+        base = self.base_pick.get().strip()
+        if base not in self.all_players:
+            messagebox.showinfo("New team", "Pick the player he's based on from the list (type part of a name, "
+                                "then choose).", parent=self)
+            return
+        new = " ".join(self.new_name.get().split())
+        self.entries.append("%s=%s" % (new, base) if new else base)
+        self.plist.insert("end", "%s  (based on %s)" % (new, base) if new else "%s  (the game's own)" % base)
+        self.new_name.set("")
+        self.base_pick.set("")
+
+    def remove_player(self):
+        sel = self.plist.curselection()
+        if sel:
+            self.plist.delete(sel[0])
+            del self.entries[sel[0]]
 
     def pick(self, v, sw):
         from tkinter import colorchooser
@@ -2087,16 +2169,18 @@ class NewTeamDialog(tk.Toplevel):
         if os.path.exists(out) and os.listdir(out) and not messagebox.askyesno(
                 "New team", "%s already exists. Write over it?" % out, parent=self):
             return
-        players = [x.strip() for x in self.players.get("1.0", "end").replace("\n", ",").split(",") if x.strip()]
+        players = list(self.entries)
+        if len(players) < 2:
+            messagebox.showinfo("New team", "Add at least 2 players (matches are 2 on 2).", parent=self)
+            return
         args = (out, city, name, short, self.colours["Main colour"].get(), self.colours["Second colour"].get(),
                 players, self.logo.get().strip() or None)
 
         def done(problems):
-            msg = "Made %s.\n\nEdit team.json and the pictures there as you like (art/, uniforms/, " \
-                  "players/), then Import teams... to put it in a game or mod." % out
             if problems:
-                msg += "\n\nNot found:\n" + "\n".join(problems)
-            messagebox.showinfo("New team", msg, parent=self)
+                messagebox.showwarning("New team", "Not found (left out):\n" + "\n".join(problems), parent=self)
+            self.destroy()
+            self.app.add_team_now(out)
         self.app._job(lambda say: teampack.new_team(*args, say=say), done, "Making the team...")
 
 

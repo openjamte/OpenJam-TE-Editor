@@ -897,7 +897,13 @@ class Game:
         for kind, test in DONORS:
             for x in self.live():
                 t = self.r.p.get(x, "TeamId")
-                if x not in seen and t != exclude_team and test(self.r.p.get(x, "AttribKey"), t):
+                # what a player IS goes by the game's own player at his number (an imported
+                # player can sit on an alien's model and still be Larry Bird)
+                stock = self.skeys.get(self.r.p.get(x, "AssetID"), "")
+                key = self.r.p.get(x, "AttribKey")
+                if kind != "hidden player" and not test(stock, t):
+                    continue
+                if x not in seen and t != exclude_team and test(key, t):
                     out.append((x, kind))
                     seen.add(x)
         return out
