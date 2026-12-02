@@ -188,6 +188,11 @@ def same_picture(img, blob):
     return same_image(img, y)
 
 
+def _tex_image(blob):
+    import textures
+    return textures.to_image(blob).convert("RGBA")
+
+
 def same_image(a, b):
     """Two pictures alike (re-encoding a texture changes its bytes a little, not this)."""
     import numpy as np
@@ -228,11 +233,50 @@ class BaseGame:
         import textures
         from PIL import Image
         ta, idx = cls._load()
+        if os.path.exists(cls._dds(name)):      # (OpenJam shows these in place of the archive's)
+            return Image.open(cls._dds(name)).convert("RGBA")
         if name.lower() in idx:
             return textures.to_image(ta.blob(idx[name.lower()][0])).convert("RGBA")
-        if os.path.exists(cls._dds(name)):
-            return Image.open(cls._dds(name)).convert("RGBA")
         return None
+
+    @classmethod
+    def same_as_stock(cls, name, blob):
+        """Whether a game's texture `name` (its entry, blob) is the base game's, unchanged."""
+        ta, idx = cls._load()
+        if name.lower() not in idx:
+            return False
+        stock = ta.blob(idx[name.lower()][0])
+        return stock == blob or same_picture(_tex_image(stock), blob)
+
+    _players = None
+
+    @classmethod
+    def players(cls):
+        """The base game's players by name: {(first, last) lower: (model name, model fields, packs)}
+        - packs as [{slot word: texture}] - for a team pack to name instead of copying."""
+        if cls._players is None:
+            pe = _pe()
+            r = pe.Roster(pe.GAME)
+            m = ModelFile(pe.GAME).m
+            models = all_models(m)
+            m.players.update(models)
+            out = {}
+            for row in sorted(r.p.t.rows(), key=lambda x: r.p.get(x, "ID")):
+                if r.p.get(row, "Deleted"):
+                    continue
+                who = (str(r.p.get(row, "FirstName")).strip().lower(), str(r.p.get(row, "LastName")).strip().lower())
+                key = r.p.get(row, "AttribKey")
+                if who in out or key not in models or not who[1]:
+                    continue
+                fields = {"body": m.get(key, "Body"), "jersey": m.get(key, "Jersey"), "head": m.get(key, "Head"),
+                          "shoes": m.get(key, "Shoes"), "head_scale": float(m.get(key, "HeadScale"))}
+                if key + "_r" in models:
+                    fields["reflection_head_scale"] = float(m.get(key + "_r", "HeadScale"))
+                packs = [{w: m.pack_get(play, sl).lower() for sl, w in SLOTS.items() if m.pack_get(play, sl)}
+                         for _pk, play in m.packs(key)]
+                out[who] = (key, fields, packs)
+            cls._players = out
+        return cls._players
 
 
 # --------------------------------------------------------------------------------------- export
@@ -291,7 +335,25 @@ def export(root, team_id, out, say=print):
         if row < pu.count:
             p["unlocked"] = pu.get(row, "Unlocked")
         key = r.p.get(row, "AttribKey")
-        if key in models:
+        base = BaseGame.players().get((str(fields.get("FirstName", "")).strip().lower(),
+                                       str(fields.get("LastName", "")).strip().lower()))
+        if base and key in models:
+            bkey, bfields, bpacks = base
+            p["game_player"] = bkey
+            p["model"] = dict(bfields)
+            uniforms = []
+            for j, (_pk, play) in enumerate(m.packs(key)):
+                bp = bpacks[min(j, len(bpacks) - 1)] if bpacks else {}
+                u = {w: GAME_REF + t for w, t in bp.items() if w != "jersey"}
+                t = m.pack_get(play, "Jersey")
+                if t:
+                    got = picture_file(t, "uniforms/%s.png" % t.lower())
+                    if got:
+                        u["jersey"] = got
+                uniforms.append(u)
+            p["uniforms"] = uniforms
+            notes.append("%s: the base game's own (%s), by name" % (name, bkey))
+        elif key in models:
             p["model"] = {"body": m.get(key, "Body"), "jersey": m.get(key, "Jersey"), "head": m.get(key, "Head"),
                           "shoes": m.get(key, "Shoes"), "head_scale": float(m.get(key, "HeadScale"))}
             if key + "_r" in models:
@@ -565,6 +627,11 @@ class Game:
                 report.append("  missing picture %s" % path)
                 placed[path] = None
                 return None
+            if path.startswith(GAME_REF):
+                name = path[len(GAME_REF):].lower()
+                if name in self.ptn and BaseGame.same_as_stock(name, self.pt.blob(self.ptn[name][0])):
+                    placed[path] = name                   # the game's own, unchanged here: shared
+                    return name
             img = pack.image(path)
             stem = path[len(GAME_REF):].lower() if path.startswith(GAME_REF) else                 os.path.splitext(os.path.basename(path))[0].lower()
             if stem in self.ptn and same_picture(img, self.pt.blob(self.ptn[stem][0])):
