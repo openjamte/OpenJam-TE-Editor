@@ -2,7 +2,7 @@
 calls) from the game or a mod to a folder you can edit by hand, and import teams into any
 game/mod - into an empty team slot, or in place of a team.
 
-    python teampack.py export ROOT TEAM_ID OUT_FOLDER_OR.jamteam [--game-players]
+    python teampack.py export ROOT TEAM_ID OUT_FOLDER_OR.jamteam [--game-players | --game-players-same]
     python teampack.py import ROOT PACK [PACK ...] [--over TEAM_ID] [--auto-room] [--dry-run]
     python teampack.py room ROOT          (empty team slots, and who could make room)
 
@@ -208,6 +208,51 @@ def same_image(a, b):
 GAME_REF = "game:"
 
 
+class Pictures:
+    """A game/mod's player pictures by texture name, where the game finds them: OpenJam's DLC
+    faces (dlc_textures/<name>.dds, the mod's then the base game's) first, then the roster
+    update's own textures (entries of rend_roster_update_big.ast), then ge_player_big.ast."""
+
+    def __init__(self, root, ta=None):
+        import textures
+        pe = _pe()
+        self.dirs = [os.path.join(root, "dlc_textures"), os.path.join(pe.GAME, "dlc_textures")]
+        self.ta = ta or textures.TexArchive(os.path.join(root, PLAYER_TEX))
+        self.idx = tex_index(self.ta)
+        self.ru, self.ru_entries = None, {}
+        ru = os.path.join(root, ROSTER_UPDATE)
+        if os.path.exists(ru):
+            from bgfa import Archive
+            self.ru = Archive(ru)
+            self.ru_entries = {e["name"].lower(): e for e in self.ru.entries
+                               if e["name"].upper() != "ATTRIBDB_BIG" and not e["name"].upper().startswith("PLSH")}
+
+    def _dds(self, name):
+        for d in self.dirs:
+            f = os.path.join(d, name.lower() + ".dds")
+            if os.path.exists(f):
+                return f
+        return None
+
+    def has(self, name):
+        n = name.lower()
+        return bool(self._dds(n)) or n in self.ru_entries or n in self.idx
+
+    def picture(self, name):
+        import attribdb_io
+        import textures
+        from PIL import Image
+        n = name.lower()
+        f = self._dds(n)
+        if f:
+            return Image.open(f).convert("RGBA")
+        if n in self.ru_entries:
+            return _tex_image(attribdb_io.read_entry(self.ru, self.ru_entries[n]))
+        if n in self.idx:
+            return textures.to_image(self.ta.blob(self.idx[n][0])).convert("RGBA")
+        return None
+
+
 class BaseGame:
     """The base game's own player pictures (ge_player_big.ast, and dlc_textures/*.dds beside it),
     which a pack names ("game:larry_bird_home_head_dif") instead of carrying a copy."""
@@ -222,25 +267,22 @@ class BaseGame:
             cls._idx = tex_index(cls._ta)
         return cls._ta, cls._idx
 
+    _pics = None
+
     @classmethod
-    def _dds(cls, name):
-        return os.path.join(_pe().GAME, "dlc_textures", name.lower() + ".dds")
+    def pics(cls):
+        if cls._pics is None:
+            ta, _idx = cls._load()
+            cls._pics = Pictures(_pe().GAME, ta)
+        return cls._pics
 
     @classmethod
     def has(cls, name):
-        _ta, idx = cls._load()
-        return name.lower() in idx or os.path.exists(cls._dds(name))
+        return cls.pics().has(name)
 
     @classmethod
     def picture(cls, name):
-        import textures
-        from PIL import Image
-        ta, idx = cls._load()
-        if os.path.exists(cls._dds(name)):      # (OpenJam shows these in place of the archive's)
-            return Image.open(cls._dds(name)).convert("RGBA")
-        if name.lower() in idx:
-            return textures.to_image(ta.blob(idx[name.lower()][0])).convert("RGBA")
-        return None
+        return cls.pics().picture(name)
 
     @classmethod
     def same_as_stock(cls, name, blob):
@@ -309,10 +351,28 @@ def resolve_player(p):
 
 
 # --------------------------------------------------------------------------------------- export
+def looks_like_game(m, key, pics, bkey):
+    """Whether model key (in this game/mod) shows exactly the game's own player bkey's face and
+    body (its first uniform's pictures)."""
+    look = BaseGame.look(bkey)
+    packs = m.packs(key)
+    if not look or not look[1] or not packs:
+        return False
+    mine = {w: m.pack_get(packs[0][1], sl) for sl, w in SLOTS.items()}
+    for w in ("head", "body"):
+        theirs = look[1][0].get(w, "")[len(GAME_REF):]
+        if bool(mine.get(w)) != bool(theirs):
+            return False
+        if theirs and not same_image(pics.picture(mine[w]), BaseGame.picture(theirs)):
+            return False
+    return True
+
+
 def export(root, team_id, out, say=print, game_players=False):
     """game_players: a player the base game has (same name) is written as "game_player": its
     model and its face, body and shoes come from each game it goes into; only the uniform
-    (jersey) is carried. Otherwise everything is carried (pictures identical to the game's own,
+    (jersey) is carried; "same": only where his face and body are exactly the game's own (a mod's
+    new face is kept). Otherwise everything is carried (pictures identical to the game's own,
     by name, are still named rather than copied)."""
     import textures
     pe = _pe()
@@ -323,18 +383,17 @@ def export(root, team_id, out, say=print, game_players=False):
     m = ModelFile(root).m
     models = all_models(m)
     m.players.update(models)
-    pt = textures.TexArchive(os.path.join(root, PLAYER_TEX))
-    ptn = tex_index(pt)
+    pics = Pictures(root)
     pu = r.db.tables["playerunlocks"]
     files = {}            # path in the pack -> bytes
     by_picture = {}       # picture hash -> path (one file per picture)
     notes = []
 
     def picture_file(texname, path):
-        if texname.lower() not in ptn:
-            notes.append("texture %s isn't in ge_player_big" % texname)
+        img = pics.picture(texname)
+        if img is None:
+            notes.append("no picture %s in this game/mod" % texname)
             return None
-        img = textures.to_image(pt.blob(ptn[texname.lower()][0])).convert("RGBA")
         # The base game's own picture (a stock shoe, a legend's face): named, not copied.
         if same_image(img, BaseGame.picture(texname)):
             return GAME_REF + texname.lower()
@@ -356,6 +415,9 @@ def export(root, team_id, out, say=print, game_players=False):
     for row in r.p.t.rows():
         if r.p.get(row, "Deleted") or r.p.get(row, "TeamId") != team_id:
             continue
+        if str(r.p.get(row, "AttribKey")).startswith("stickman") or not (
+                "%s%s" % (r.p.get(row, "FirstName"), r.p.get(row, "LastName"))).strip():
+            continue      # (blank placeholder players)
         names = [f for f in pe.DETAILS + pe.RATINGS + pe.PACKAGES if f in r.p.t.longnames]
         names += sorted(f for f in r.p.t.longnames if f not in names)
         fields = {f: r.p.get(row, f) for f in names if f not in SKIP_PLAYER}
@@ -370,6 +432,8 @@ def export(root, team_id, out, say=print, game_players=False):
         key = r.p.get(row, "AttribKey")
         bkey = BaseGame.player_named(fields.get("FirstName", ""), fields.get("LastName", "")) \
             if game_players else None
+        if bkey and game_players == "same" and key in models and not looks_like_game(m, key, pics, bkey):
+            bkey = None
         if bkey and key in models and BaseGame.look(bkey):
             p["game_player"] = bkey
             uniforms = []
@@ -403,7 +467,9 @@ def export(root, team_id, out, say=print, game_players=False):
                 uniforms.append(u)
             p["uniforms"] = uniforms
         else:
-            notes.append("%s: no model %r" % (name, key))
+            p["dlc_model"] = key
+            p["dlc_reflection"] = r.p.get(row, "ReflectionKey")
+            notes.append("%s: DLC model %s (named: needs the DLC)" % (name, key))
         players.append(p)
     art = {}
     s = art_sets().get(r.tm.get(trow, "RenderAssetID"))
@@ -520,6 +586,7 @@ class Game:
         self.packs_of = {n: self.m.packs(n) for n in self.models}
         self.pt = textures.TexArchive(os.path.join(root, PLAYER_TEX))
         self.ptn = tex_index(self.pt)
+        self.ru_names = set(Pictures(root, self.pt).ru_entries)
         self.ht = textures.TexArchive(os.path.join(root, HUD_TEX))
         self.htn = tex_index(self.ht)
         self.sets = art_sets(self.htn)
@@ -590,12 +657,12 @@ class Game:
             for _pk, play in self.packs_of[n]:
                 for slot in self.m.PACK_SLOTS:
                     t = self.m.pack_get(play, slot).lower()
-                    if t and t in self.ptn and t not in used_tex and t not in seen:
+                    if t and t in self.ptn and t not in used_tex and t not in seen and t not in self.ru_names:
                         tex.append(t)
                         seen.add(t)
         for names in self.m.textures_by_slot.values():
             for t in (n.lower() for n in names):
-                if t in self.ptn and t not in used_tex and t not in seen:
+                if t in self.ptn and t not in used_tex and t not in seen and t not in self.ru_names:
                     tex.append(t)
                     seen.add(t)
         return models, tex
@@ -606,28 +673,30 @@ class Game:
         return not any(self.r.p.get(y, "AttribKey") == key for y in self.live() if y != x and y not in gone)
 
     def needs(self, pack):
-        pictures = {u for p in pack.players for uni in resolve_player(p)[1] for u in uni.values()}
-        return len(pack.players), len(pictures)
+        """(player rows, spare models, texture slots) the pack needs at most."""
+        own = [p for p in pack.players if not p.get("dlc_model")]
+        pictures = {u for p in own for uni in resolve_player(p)[1] for u in uni.values()}
+        return len(pack.players), len(own), len(pictures)
 
     def plan(self, pack, team_id, take=None, auto=False):
         """The players that would leave the game to make room for pack in team team_id.
         take: rows the user chose to make room; auto: take donors in order as needed.
         Raises NeedRoom when there isn't room and neither is given."""
-        need_p, need_t = self.needs(pack)
+        need_p, need_m, need_t = self.needs(pack)
         old = [x for x in self.live() if self.r.p.get(x, "TeamId") == team_id]
         donors = self.donors(team_id)
         extra = list(take or [])
         while True:
             gone = old + extra
             models, tex = self._free(gone)
-            short = max(need_p - len(gone) - len(self.r.free_slots()), need_p - len(models), 0)
+            short = max(need_p - len(gone) - len(self.r.free_slots()), need_m - len(models), 0)
             tex_short = max(need_t - len(tex), 0)
             if not short and not tex_short:
                 return gone
             if take is not None or not auto:
                 raise NeedRoom(pack.title, short, tex_short, [d for d in donors if d[0] not in extra])
             nxt = None
-            if need_p - len(models) > 0 or tex_short:     # (a donor that frees a model)
+            if need_m - len(models) > 0 or tex_short:     # (a donor that frees a model)
                 nxt = next((x for x, _k in donors if x not in extra and
                             self._frees(gone, x)), None)
             if nxt is None and need_p - len(gone) - len(self.r.free_slots()) > 0:
@@ -659,7 +728,8 @@ class Game:
                 return None
             if path.startswith(GAME_REF):
                 name = path[len(GAME_REF):].lower()
-                if name in self.ptn and BaseGame.same_as_stock(name, self.pt.blob(self.ptn[name][0])):
+                if name in self.ptn and name not in self.ru_names and \
+                        BaseGame.same_as_stock(name, self.pt.blob(self.ptn[name][0])):
                     placed[path] = name                   # the game's own, unchanged here: shared
                     return name
             img = pack.image(path)
@@ -681,6 +751,9 @@ class Game:
 
         given = []
         for p in pack.players:
+            if p.get("dlc_model"):
+                given.append(p["dlc_model"])           # (a DLC model: used as it is)
+                continue
             d = next(n for n in models if n not in given)
             given.append(d)
             mod, unis, problem = resolve_player(p)
@@ -714,14 +787,29 @@ class Game:
                 v = int(v.lstrip("#"), 16)
             r.tm.set(trow, f, v)
         pu = r.db.tables["playerunlocks"]
+        # A player's portrait and name picture go by AssetID - the game's own player with that ID:
+        # a player this game has (same name) gets his AssetID; otherwise the pack's stays.
+        own_ids = {}
+        for x in sorted(r.p.t.rows(), key=lambda y: r.p.get(y, "ID")):
+            who = (str(r.p.get(x, "FirstName")).strip().lower(), str(r.p.get(x, "LastName")).strip().lower())
+            if who[1] and who not in own_ids and r.p.get(x, "AssetID") == r.p.get(x, "ID"):
+                own_ids[who] = r.p.get(x, "AssetID")
         for p, d, row in zip(pack.players, given, rows):
             for f, v in p.get("fields", {}).items():
                 if f not in SKIP_PLAYER and f in r.p.t.longnames:
                     r.p.set(row, f, v)
+            who = (str(p.get("fields", {}).get("FirstName", "")).strip().lower(),
+                   str(p.get("fields", {}).get("LastName", "")).strip().lower())
+            if who in own_ids:
+                r.p.set(row, "AssetID", own_ids[who])
+            elif "AssetID" in p.get("fields", {}):
+                report.append("  %s: not in this game - portrait and name picture are AssetID %s's"
+                              % (p["name"], p["fields"]["AssetID"]))
             r.p.set(row, "Deleted", 0)
             r.p.set(row, "TeamId", team_id)
             r.p.set(row, "AttribKey", d)
-            r.p.set(row, "ReflectionKey", d + "_r" if d + "_r" in self.models else d)
+            r.p.set(row, "ReflectionKey", p.get("dlc_reflection") or d if p.get("dlc_model") else
+                    d + "_r" if d + "_r" in self.models else d)
             if p.get("unlocked") is not None and row < pu.count:
                 pu.set(row, "Unlocked", p["unlocked"])
         for x in gone:
@@ -871,7 +959,7 @@ def import_packs(root, packs, over=None, auto=False, dry_run=False, say=print):
 if __name__ == "__main__":
     a = sys.argv[1:]
     if a[:1] == ["export"]:
-        export(a[1], int(a[2]), a[3], game_players="--game-players" in a)
+        export(a[1], int(a[2]), a[3], game_players="same" if "--game-players-same" in a else "--game-players" in a)
     elif a[:1] == ["import"]:
         over = int(a[a.index("--over") + 1]) if "--over" in a else None
         paths = [x for i, x in enumerate(a[2:], 2) if not x.startswith("--") and a[i - 1] != "--over"]
