@@ -2,7 +2,7 @@
 calls) from the game or a mod to a folder you can edit by hand, and import teams into any
 game/mod - into an empty team slot, or in place of a team.
 
-    python teampack.py export ROOT TEAM_ID OUT_FOLDER_OR.jamteam
+    python teampack.py export ROOT TEAM_ID OUT_FOLDER_OR.jamteam [--game-players]
     python teampack.py import ROOT PACK [PACK ...] [--over TEAM_ID] [--auto-room] [--dry-run]
     python teampack.py room ROOT          (empty team slots, and who could make room)
 
@@ -14,6 +14,9 @@ A team folder:
   art/*.png            scoreboard plate, small logo, "... WINS!", intro LED panel, intro logo
   uniforms/*.png       jerseys and shoes (several players can share one file)
   players/<name>/*.png each player's head and body pictures
+  A player can be the game's own: "game_player": "patrick_ewing" takes that model's body, head,
+  head scale and face / body / shoes pictures from the game the team goes into; anything the
+  pack gives itself ("model" fields, pictures in "uniforms") overrides those, one by one.
   A picture the base game already has is named instead of copied: "game:player_home_shoes"
   (a texture of data/xenon/bigs/ge_player_big.ast, or of dlc_textures/ beside data/); import
   reads it from the game it goes into.
@@ -248,39 +251,69 @@ class BaseGame:
         stock = ta.blob(idx[name.lower()][0])
         return stock == blob or same_picture(_tex_image(stock), blob)
 
-    _players = None
+    _model = _models = _names = None
 
     @classmethod
-    def players(cls):
-        """The base game's players by name: {(first, last) lower: (model name, model fields, packs)}
-        - packs as [{slot word: texture}] - for a team pack to name instead of copying."""
-        if cls._players is None:
+    def look(cls, key):
+        """The base game's model `key` as a team pack writes it: (model fields, [uniform pictures])
+        - pictures as {slot word: "game:<texture>"} - or None if the game has no such model."""
+        if cls._model is None:
+            cls._model = ModelFile(_pe().GAME).m
+            cls._models = all_models(cls._model)
+            cls._model.players.update(cls._models)
+        m, models = cls._model, cls._models
+        if key not in models:
+            return None
+        fields = {"body": m.get(key, "Body"), "jersey": m.get(key, "Jersey"), "head": m.get(key, "Head"),
+                  "shoes": m.get(key, "Shoes"), "head_scale": float(m.get(key, "HeadScale"))}
+        if key + "_r" in models:
+            fields["reflection_head_scale"] = float(m.get(key + "_r", "HeadScale"))
+        packs = [{w: GAME_REF + m.pack_get(play, sl).lower() for sl, w in SLOTS.items() if m.pack_get(play, sl)}
+                 for _pk, play in m.packs(key)]
+        return fields, packs
+
+    @classmethod
+    def player_named(cls, first, last):
+        """The base game's model for a player of this name (its lowest ID), or None."""
+        if cls._names is None:
             pe = _pe()
             r = pe.Roster(pe.GAME)
-            m = ModelFile(pe.GAME).m
-            models = all_models(m)
-            m.players.update(models)
             out = {}
             for row in sorted(r.p.t.rows(), key=lambda x: r.p.get(x, "ID")):
                 if r.p.get(row, "Deleted"):
                     continue
                 who = (str(r.p.get(row, "FirstName")).strip().lower(), str(r.p.get(row, "LastName")).strip().lower())
-                key = r.p.get(row, "AttribKey")
-                if who in out or key not in models or not who[1]:
-                    continue
-                fields = {"body": m.get(key, "Body"), "jersey": m.get(key, "Jersey"), "head": m.get(key, "Head"),
-                          "shoes": m.get(key, "Shoes"), "head_scale": float(m.get(key, "HeadScale"))}
-                if key + "_r" in models:
-                    fields["reflection_head_scale"] = float(m.get(key + "_r", "HeadScale"))
-                packs = [{w: m.pack_get(play, sl).lower() for sl, w in SLOTS.items() if m.pack_get(play, sl)}
-                         for _pk, play in m.packs(key)]
-                out[who] = (key, fields, packs)
-            cls._players = out
-        return cls._players
+                if who[1] and who not in out:
+                    out[who] = r.p.get(row, "AttribKey")
+            cls._names = out
+        return cls._names.get((str(first).strip().lower(), str(last).strip().lower()))
+
+
+def resolve_player(p):
+    """A pack's player with "game_player" filled in from the game's own: its model fields and
+    uniform pictures, wherever the pack doesn't give its own (what the pack gives wins)."""
+    key = p.get("game_player")
+    look = BaseGame.look(key) if key else None
+    if not look:
+        return p.get("model", {}), p.get("uniforms", []), (key and "no player model %r in the game" % key)
+    fields, packs = look
+    model = dict(fields)
+    model.update(p.get("model", {}))
+    own = p.get("uniforms") or [{}] * len(packs)
+    unis = []
+    for j, u in enumerate(own):
+        merged = dict(packs[min(j, len(packs) - 1)]) if packs else {}
+        merged.update(u)
+        unis.append(merged)
+    return model, unis, None
 
 
 # --------------------------------------------------------------------------------------- export
-def export(root, team_id, out, say=print):
+def export(root, team_id, out, say=print, game_players=False):
+    """game_players: a player the base game has (same name) is written as "game_player": its
+    model and its face, body and shoes come from each game it goes into; only the uniform
+    (jersey) is carried. Otherwise everything is carried (pictures identical to the game's own,
+    by name, are still named rather than copied)."""
     import textures
     pe = _pe()
     r = pe.Roster(root)
@@ -335,16 +368,13 @@ def export(root, team_id, out, say=print):
         if row < pu.count:
             p["unlocked"] = pu.get(row, "Unlocked")
         key = r.p.get(row, "AttribKey")
-        base = BaseGame.players().get((str(fields.get("FirstName", "")).strip().lower(),
-                                       str(fields.get("LastName", "")).strip().lower()))
-        if base and key in models:
-            bkey, bfields, bpacks = base
+        bkey = BaseGame.player_named(fields.get("FirstName", ""), fields.get("LastName", "")) \
+            if game_players else None
+        if bkey and key in models and BaseGame.look(bkey):
             p["game_player"] = bkey
-            p["model"] = dict(bfields)
             uniforms = []
-            for j, (_pk, play) in enumerate(m.packs(key)):
-                bp = bpacks[min(j, len(bpacks) - 1)] if bpacks else {}
-                u = {w: GAME_REF + t for w, t in bp.items() if w != "jersey"}
+            for _pk, play in m.packs(key):
+                u = {}
                 t = m.pack_get(play, "Jersey")
                 if t:
                     got = picture_file(t, "uniforms/%s.png" % t.lower())
@@ -352,7 +382,7 @@ def export(root, team_id, out, say=print):
                         u["jersey"] = got
                 uniforms.append(u)
             p["uniforms"] = uniforms
-            notes.append("%s: the base game's own (%s), by name" % (name, bkey))
+            notes.append("%s: the game's own %s (only the uniform carried)" % (name, bkey))
         elif key in models:
             p["model"] = {"body": m.get(key, "Body"), "jersey": m.get(key, "Jersey"), "head": m.get(key, "Head"),
                           "shoes": m.get(key, "Shoes"), "head_scale": float(m.get(key, "HeadScale"))}
@@ -576,7 +606,7 @@ class Game:
         return not any(self.r.p.get(y, "AttribKey") == key for y in self.live() if y != x and y not in gone)
 
     def needs(self, pack):
-        pictures = {u for p in pack.players for uni in p.get("uniforms", []) for u in uni.values()}
+        pictures = {u for p in pack.players for uni in resolve_player(p)[1] for u in uni.values()}
         return len(pack.players), len(pictures)
 
     def plan(self, pack, team_id, take=None, auto=False):
@@ -653,7 +683,9 @@ class Game:
         for p in pack.players:
             d = next(n for n in models if n not in given)
             given.append(d)
-            mod = p.get("model", {})
+            mod, unis, problem = resolve_player(p)
+            if problem:
+                report.append("  %s: %s" % (p["name"], problem))
             for f in pe.REF_FIELDS:
                 mesh = mod.get(f.lower())
                 if mesh and mesh in m.mesh_hash:
@@ -665,7 +697,6 @@ class Game:
             if "reflection_head_scale" in mod and d + "_r" in self.models:
                 m.set(d + "_r", "HeadScale", mod["reflection_head_scale"])
             dp = self.packs_of[d]
-            unis = p.get("uniforms", [])
             if len(unis) > len(dp):
                 report.append("  %s: %d uniforms, the model has room for %d" % (p["name"], len(unis), len(dp)))
             for j, uni in enumerate(unis[:len(dp)]):
@@ -840,7 +871,7 @@ def import_packs(root, packs, over=None, auto=False, dry_run=False, say=print):
 if __name__ == "__main__":
     a = sys.argv[1:]
     if a[:1] == ["export"]:
-        export(a[1], int(a[2]), a[3])
+        export(a[1], int(a[2]), a[3], game_players="--game-players" in a)
     elif a[:1] == ["import"]:
         over = int(a[a.index("--over") + 1]) if "--over" in a else None
         paths = [x for i, x in enumerate(a[2:], 2) if not x.startswith("--") and a[i - 1] != "--over"]

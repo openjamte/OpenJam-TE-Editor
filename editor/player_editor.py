@@ -1812,6 +1812,14 @@ class App(tk.Tk):
         tm = self.roster.tm
         tid = tm.get(row, "ID")
         name = teampack.slug("%s %s" % (tm.get(row, "City"), tm.get(row, "Name")))
+        use_game = messagebox.askyesnocancel(
+            "Export team", "Use the game's own players where it has them?\n\n"
+            "Yes: a player the base game also has (same name) is written as \"game_player\": his model, "
+            "face, body and shoes come from the game the team goes into, and only the uniform is "
+            "carried - a smaller pack. (In team.json you can still give any of his pictures or model "
+            "settings yourself; those win.)\n\nNo: everything this game/mod shows is carried.")
+        if use_game is None:
+            return
         parent = filedialog.askdirectory(title="Export %s into which folder?" % name)
         if not parent:
             return
@@ -1819,7 +1827,7 @@ class App(tk.Tk):
         if os.path.exists(out) and os.listdir(out) and not messagebox.askyesno(
                 "Export team", "%s already exists. Write over it?" % out):
             return
-        self._job(lambda say: teampack.export(self.game_root(), tid, out, say=say),
+        self._job(lambda say: teampack.export(self.game_root(), tid, out, say=say, game_players=use_game),
                   lambda _r: messagebox.showinfo("Export team", "Exported to\n%s\n\nEdit team.json and the pictures "
                                                  "freely; zip the folder (or rename the zip .jamteam) to share it." % out))
 
