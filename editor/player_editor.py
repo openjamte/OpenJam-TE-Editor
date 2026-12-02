@@ -1715,6 +1715,13 @@ class App(tk.Tk):
         ttk.Button(acts, text="Add", command=self.team_add_in).pack(anchor="w", pady=(2, 0))
         ttk.Label(right, text="Moves change the player's team (not saved until you Save). Team 99 hides a player.",
                   foreground="#888").pack(anchor="w")
+        share = ttk.Frame(right)
+        share.pack(anchor="w", pady=(10, 0))
+        ttk.Button(share, text="Export this team...", command=self.export_team).pack(side="left")
+        ttk.Button(share, text="Import teams...", command=self.import_teams).pack(side="left", padx=6)
+        ttk.Label(right, text="A team exports to a folder you can edit (team.json, pictures, sounds) and share; "
+                  "import puts teams into empty slots or in place of teams you pick.", foreground="#888",
+                  wraplength=560).pack(anchor="w")
         ttk.Button(right, text="Reset players & teams to stock", command=lambda: self.reset_tab("players")).pack(anchor="w")
 
     def team_sel(self):
@@ -1793,6 +1800,74 @@ class App(tk.Tk):
         except ValueError as ex:
             messagebox.showerror("Invalid value", str(ex))
         self.show_team()
+
+    # ------------------------------------------------------------- team packs
+    def export_team(self):
+        from tkinter import filedialog
+        import teampack
+        row = self.team_sel()
+        if row is None:
+            messagebox.showinfo("Export team", "Pick a team on the left first.")
+            return
+        tm = self.roster.tm
+        tid = tm.get(row, "ID")
+        name = teampack.slug("%s %s" % (tm.get(row, "City"), tm.get(row, "Name")))
+        parent = filedialog.askdirectory(title="Export %s into which folder?" % name)
+        if not parent:
+            return
+        out = os.path.join(parent, name)
+        if os.path.exists(out) and os.listdir(out) and not messagebox.askyesno(
+                "Export team", "%s already exists. Write over it?" % out):
+            return
+        self._job(lambda say: teampack.export(self.game_root(), tid, out, say=say),
+                  lambda _r: messagebox.showinfo("Export team", "Exported to\n%s\n\nEdit team.json and the pictures "
+                                                 "freely; zip the folder (or rename the zip .jamteam) to share it." % out))
+
+    def _job(self, work, done, title="Working..."):
+        """work(say) on a thread, the status line kept up to date; done(result) back on the UI thread."""
+        import threading
+
+        def say(text):
+            self.after(0, lambda: self.status.config(text=str(text)[:160]))
+
+        def run():
+            try:
+                res = work(say)
+                self.after(0, lambda: done(res))
+            except Exception as ex:
+                self.after(0, lambda ex=ex: messagebox.showerror("Teams", str(ex)))
+        self.status.config(text=title)
+        threading.Thread(target=run, daemon=True).start()
+
+    def import_teams(self):
+        import teampack
+        from tkinter import filedialog
+        if self.dirty():
+            messagebox.showinfo("Import teams", "Save (or reload) your changes first: importing writes the game's files.")
+            return
+        whole = messagebox.askyesnocancel("Import teams", "Import a whole folder of teams?\n\nYes: pick a folder "
+                                          "holding team folders / .jamteam files.\nNo: pick one or more .jamteam "
+                                          "files (or a team folder's team.json).")
+        if whole is None:
+            return
+        if whole:
+            d = filedialog.askdirectory(title="Folder of teams")
+            paths = [d] if d else []
+        else:
+            picked = filedialog.askopenfilenames(title="Team packs", filetypes=[
+                ("Team packs", "*.jamteam *.zip team.json"), ("All files", "*.*")])
+            paths = [os.path.dirname(x) if os.path.basename(x).lower() == "team.json" else x for x in picked]
+        if not paths:
+            return
+        try:
+            packs = teampack.find_packs(paths)
+        except Exception as ex:
+            messagebox.showerror("Import teams", str(ex))
+            return
+        if not packs:
+            messagebox.showinfo("Import teams", "No team packs found there.")
+            return
+        ImportDialog(self, packs)
 
     # ------------------------------------------------------------- textures
     def open_textures(self):
@@ -1931,6 +2006,126 @@ class App(tk.Tk):
         if self.dirty() and not messagebox.askyesno("Unsaved", "Quit without saving?"):
             return
         self.destroy()
+
+
+class ImportDialog(tk.Toplevel):
+    """Where each pack goes (an empty slot, or a team it replaces), a check that shows exactly what
+    would change - who leaves the game to make room - and then the import."""
+
+    EMPTY = "An empty slot"
+
+    def __init__(self, app, packs):
+        super().__init__(app)
+        self.app, self.packs, self.game = app, packs, None
+        self.title("Import teams")
+        self.transient(app)
+        r = app.roster
+        teams = [r.teams[k] for k in sorted(r.teams) if k != 99]
+        f = ttk.Frame(self, padding=10)
+        f.pack(fill="both", expand=True)
+        ttk.Label(f, text="Where should each team go?", font=("Segoe UI", 11, "bold")).grid(
+            row=0, column=0, columnspan=2, sticky="w")
+        self.targets = []
+        for i, pk in enumerate(packs):
+            ttk.Label(f, text="%s  (%d players)" % (pk.title, len(pk.players))).grid(
+                row=i + 1, column=0, sticky="w", pady=2)
+            cb = ttk.Combobox(f, state="readonly", width=40, values=[self.EMPTY] + ["Replace " + t for t in teams])
+            cb.set(self.EMPTY)
+            cb.grid(row=i + 1, column=1, sticky="w", padx=8)
+            cb.bind("<<ComboboxSelected>>", lambda e: self.invalidate())
+            self.targets.append(cb)
+        n = len(packs) + 1
+        self.auto = tk.BooleanVar(value=True)
+        ttk.Checkbutton(f, text="Make room when needed: Roswell aliens first, then JAMbots, hidden players, mascots "
+                        "(they leave the game)", variable=self.auto, command=self.invalidate).grid(
+            row=n, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        self.out = tk.Text(f, width=100, height=16, wrap="word")
+        self.out.grid(row=n + 1, column=0, columnspan=2, pady=8, sticky="nsew")
+        b = ttk.Frame(f)
+        b.grid(row=n + 2, column=0, columnspan=2, sticky="e")
+        ttk.Button(b, text="Check", command=self.check).pack(side="left")
+        self.go = ttk.Button(b, text="Import", command=self.do_import, state="disabled")
+        self.go.pack(side="left", padx=6)
+        ttk.Button(b, text="Close", command=self.destroy).pack(side="left")
+        self.write("Pick where each team goes, then Check: nothing is written until Import.\n")
+
+    def write(self, text):
+        self.out.insert("end", text)
+        self.out.see("end")
+
+    def invalidate(self):
+        self.game = None
+        self.go.config(state="disabled")
+
+    def choices(self):
+        out = []
+        for cb in self.targets:
+            v = cb.get()
+            out.append(None if v == self.EMPTY else int(v.split()[1]))
+        return out
+
+    def check(self):
+        import threading
+        import teampack
+        self.invalidate()
+        self.out.delete("1.0", "end")
+        choice, auto, root = self.choices(), self.auto.get(), self.app.game_root()
+        lines = []
+
+        def work():
+            g = teampack.Game(root, say=lines.append)
+            empty = [t for t in g.empty_teams() if t not in choice]
+            for pk, tid in zip(self.packs, choice):
+                if tid is None:
+                    if not empty:
+                        raise RuntimeError("No empty team slot left for %s: choose a team for it to replace." % pk.title)
+                    tid = empty.pop(0)
+                self.app.after(0, lambda t=pk.title: self.app.status.config(text="Checking %s ..." % t))
+                g.put(pk, tid, g.plan(pk, tid, auto=auto))
+            return g
+
+        def done(g):
+            self.game = g
+            self.write("\n".join(lines) + "\n\nNothing written yet: Import to apply this.\n")
+            self.go.config(state="normal")
+            self.app.status.config(text="Checked %d team(s)." % len(self.packs))
+
+        def fail(ex):
+            self.write("\n".join(lines) + "\n%s\n" % ex)
+            if isinstance(ex, teampack.NeedRoom):
+                self.write("Tick \"Make room when needed\" (or pick a bigger team to replace) and Check again.\n")
+            self.app.status.config(text="Check failed.")
+
+        def run():
+            try:
+                g = work()
+                self.app.after(0, lambda: done(g))
+            except Exception as ex:
+                self.app.after(0, lambda ex=ex: fail(ex))
+        self.write("Checking (this reads the game's files: a few seconds)...\n")
+        threading.Thread(target=run, daemon=True).start()
+
+    def do_import(self):
+        import threading
+        g = self.game
+        if g is None:
+            return
+        self.go.config(state="disabled")
+        self.write("\nWriting...\n")
+
+        def finish():
+            self.write("Done. The game shows them from its next start.\n")
+            self.app.model = self.app.roster = self.app.ruleset = self.app.ant = None
+            self.app.load()
+            self.app.status.config(text="Imported %d team(s)." % len(self.packs))
+
+        def run():
+            try:
+                g.save()
+                self.app.after(0, finish)
+            except Exception as ex:
+                self.app.after(0, lambda ex=ex: messagebox.showerror("Import teams", str(ex), parent=self))
+        threading.Thread(target=run, daemon=True).start()
 
 
 if __name__ == "__main__":

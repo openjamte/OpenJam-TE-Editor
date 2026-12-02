@@ -82,8 +82,9 @@ class Table:
         typ, off, bits = self.fields[self.short_of(field)]
         if typ == 0:
             raw = str(value).encode("latin-1")
-            if len(raw) >= bits // 8:
-                raise ValueError("%s: too long (max %d chars)" % (field, bits // 8 - 1))
+            room = bits // 8 if bits == 8 else bits // 8 - 1   # (a one-character field has no terminator)
+            if len(raw) > room:
+                raise ValueError("%s: too long (max %d chars)" % (field, room))
             base = self.recstart + row * self.reclen + off // 8
             self.db.data[base:base + bits // 8] = raw.ljust(bits // 8, b"\0")
             return

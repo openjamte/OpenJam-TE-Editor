@@ -328,3 +328,28 @@ reflection, particle, jerseyblendshape.
   (interpolation), not a setting.
 - In a match the guest threads mostly wait (profile: ~85% of samples in kernel waits): plenty of
   headroom. Sleepers: a 10 ms periodic timer (sub_82AA23F8), worker polls of 1 ms and 5 ms.
+
+## Teams: what moves with a team, and what doesn't (editor/teampack.py, Dec 2026)
+
+- **Abbreviation** names a team's asset files. A team given an abbreviation the game has no files
+  for (the Dream Team's "USA" put on Miami's slot) never finishes loading a match: the loading
+  screen stays up, the match itself running behind it. A team keeps its slot's abbreviation.
+- **AssetID** picks the logo panel behind the players on team select and the pause screen (the
+  Dream Team mod's 53 shows the Sad Pandas' panda ears). The scoreboard plate, small logo,
+  "... WINS!" and the match intro's LED panel follow **RenderAssetID** (ge_hud_big.ast, set n =
+  the base game's team n's abbreviation). The team-select tile's logo is in neither texture
+  archive by name (presumably the front end's own files): an imported team shows its slot's.
+- Art sets of the teams EA cut (49 FF, 54 ADI, 56 ESPN, 58 OGJ, 59 KAB) are spare: those
+  teams draw with set 0.
+- **Empty team slots** (the base game's 54, 58, 59: no players) can hold a team: given players,
+  Division 1 / Category 0 and Unlocked 1, slot 54 shows on team select among the NBA teams
+  (Toronto - Utah), pushing Washington to a second page (RB, "More Teams").
+- **Faces**: with OpenJam's live player swap (player_swap_index.txt in the game folder), the
+  on-court pictures come from the index, i.e. from the models' packs in the ATTRIBDB the game
+  builds players from (a roster update's copy when there is one). The Dream Team mod's real
+  faces and USA kit are there, not in data\xenon\bigs\attribdb_big.ast - export reads the same
+  ATTRIBDB, and import rebuilds the index.
+- The base game's team-99 players are its secret characters (Shaq, Iverson, Snoop...), most on a
+  shared placeholder model (stickman_red); the Legends mod's are the old rosters it replaced.
+  Spare models nobody plays as: the Roswell aliens, JAMbots, and in the base game a few named
+  models with no player (michael_jordan, snoop, the birds...).
