@@ -455,6 +455,7 @@ class App(tk.Tk):
         self.build_advanced(ttk.Frame(self.nb, padding=6))
         self.build_dunks(ttk.Frame(self.nb, padding=6))
         self.build_music(self.scroll_tab("Music"))
+        self.build_classic(self.scroll_tab("Classic arcade"))
         self.build_mods(self.scroll_tab("Modifications"))
         self.protocol("WM_DELETE_WINDOW", self.quit_app)
 
@@ -1078,6 +1079,90 @@ class App(tk.Tk):
         self.music_frame = ttk.Frame(tab)
         self.music_frame.pack(anchor="w", fill="x")
         self.music_vars = {}
+
+    # ---- Classic arcade: heads and announcer from the player's own MAME romsets (classic.py)
+    def build_classic(self, tab):
+        ttk.Label(tab, text="Classic arcade", font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        ttk.Label(tab, text="The 1993 arcade game's pixel heads and Tournament Edition's announcer, made from your "
+                  "own MAME romsets - nothing of the arcade game comes with the editor. They go into the game or "
+                  "mod open here. Have the game closed.", foreground="#888", wraplength=640,
+                  justify="left").pack(anchor="w", pady=(0, 8))
+        hf = ttk.LabelFrame(tab, text="Classic heads (31 legends: Ewing, Pippen, Drexler, Robinson, Malone...)",
+                            padding=6)
+        hf.pack(anchor="w", fill="x", pady=(0, 8))
+        ttk.Label(hf, text="Needs nbajam.zip (NBA Jam, 1993). Each legend's face becomes his arcade head, pixel-sharp, "
+                  "on his body. Game's faces puts the HD faces back.", foreground="#888", wraplength=620,
+                  justify="left").pack(anchor="w")
+        bar = ttk.Frame(hf)
+        bar.pack(anchor="w", pady=(4, 0))
+        ttk.Button(bar, text="Add classic heads...", command=self.classic_heads).pack(side="left")
+        ttk.Button(bar, text="Game's faces", command=self.classic_heads_off).pack(side="left", padx=6)
+        self.classic_heads_note = ttk.Label(bar, text="", foreground="#888")
+        self.classic_heads_note.pack(side="left", padx=6)
+        af = ttk.LabelFrame(tab, text="Classic announcer (\"He's on fire!\", \"Boomshakalaka!\", \"From downtown!\")",
+                            padding=6)
+        af.pack(anchor="w", fill="x")
+        ttk.Label(af, text="Needs nbajamte.zip (NBA Jam Tournament Edition). The arcade calls replace On Fire "
+                  "Edition's lines for the same moments; the game's own recordings are kept, and the F10 panel's "
+                  "Sound page switches between Classic and Original.", foreground="#888", wraplength=620,
+                  justify="left").pack(anchor="w")
+        bar = ttk.Frame(af)
+        bar.pack(anchor="w", pady=(4, 0))
+        ttk.Button(bar, text="Add classic announcer...", command=self.classic_announcer).pack(side="left")
+        self.classic_ann_note = ttk.Label(bar, text="", foreground="#888")
+        self.classic_ann_note.pack(side="left", padx=6)
+
+    def fill_classic(self):
+        import classic
+        root = self.game_root()
+        n = classic.heads_installed(root)
+        self.classic_heads_note.config(text="%d classic heads in this game/mod" % n if n else "Not added here")
+        self.classic_ann_note.config(text="Added here" if classic.announcer_installed(root) else "Not added here")
+
+    def _romset(self, title, name):
+        from tkinter import filedialog
+        return filedialog.askopenfilename(title="%s - pick your %s" % (title, name),
+                                          filetypes=[("MAME romset", "*.zip"), ("All files", "*.*")])
+
+    def _classic_job(self, work, title):
+        if not self.model:
+            messagebox.showinfo(title, "Pick the base game or a mod first.")
+            return
+
+        def done(text):
+            self.fill_classic()
+            self.status.config(text=text)
+            messagebox.showinfo(title, text + "\n\nIt shows from the game's next start.")
+
+        def run(say):
+            try:
+                return work(say)
+            except ValueError as ex:
+                raise RuntimeError(str(ex))
+        self._job(run, done, title + "...")
+
+    def classic_heads(self):
+        import classic
+        path = self._romset("Classic heads", "nbajam.zip")
+        if path:
+            root = self.game_root()
+            self._classic_job(lambda say: "%d classic heads added." % classic.install_heads(root, path, say=say),
+                              "Classic heads")
+
+    def classic_heads_off(self):
+        import classic
+        root = self.game_root() if self.model else None
+        if root:
+            self._classic_job(lambda say: "%d classic heads removed: the game's faces are back."
+                              % classic.remove_heads(root, say=say), "Game's faces")
+
+    def classic_announcer(self):
+        import classic
+        path = self._romset("Classic announcer", "nbajamte.zip")
+        if path:
+            root = self.game_root()
+            self._classic_job(lambda say: "Classic announcer added (%d lines)." % classic.install_announcer(
+                root, path, say=say), "Classic announcer")
 
     def _title_song_job(self, work, done_text, saves_on=True):
         import threading
@@ -1980,6 +2065,7 @@ class App(tk.Tk):
         self.music_dirty = False
         self.teams_changed = set()
         self.fill_music()
+        self.fill_classic()
         self.fill_mods()
         self.fill_advanced()
         self.fill_dunks()

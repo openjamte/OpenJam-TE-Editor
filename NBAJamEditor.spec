@@ -1,16 +1,21 @@
 # PyInstaller spec: one self-contained NBAJamEditor.exe (Python, Tk, Pillow, the editor).
-# Build with build_exe.bat. No game data goes in: only the code and data/attrib_names.txt.
+# Build with build_exe.bat. No game data goes in: only the code and data/attrib_names.txt, the classic announcer map
+# and the arcade rosters (names and addresses, nothing of the arcade game).
 import glob
 
 ant_scripts = [(p, "ant/scripts") for p in glob.glob("ant/scripts/*.py")]
 
 a = Analysis(
     ["nbajam_editor.py"],
-    pathex=[".", "editor", "ant/scripts"],
-    datas=[("data/attrib_names.txt", "data")] + ant_scripts,
+    pathex=[".", "editor", "editor/arcade", "ant/scripts"],
+    # classic.py: the announcer map, and the arcade rosters rip_sprites names heads by (it looks
+    # beside itself, which in the exe is the bundle's top)
+    datas=[("data/attrib_names.txt", "data"), ("data/classic_announcer.tsv", "data")]
+          + [(p, "data") for p in glob.glob("editor/arcade/data/*.tsv")] + ant_scripts,
     # used by the index scripts, which run from source files at first launch
     hiddenimports=["build_indexes", "player_editor", "jampatch", "patch_window", "texture_browser", "live", "live_panel", "numpy", "antfile", "antdat", "antref", "common", "kinds",
-                   "sqlite3", "json", "uuid", "shutil", "collections", "PIL.DdsImagePlugin", "PIL.ImageTk"],
+                   "sqlite3", "json", "uuid", "shutil", "collections", "PIL.DdsImagePlugin", "PIL.ImageTk",
+                   "classic", "rip_sprites", "rip_sounds", "romset", "announcer", "teampack"],
     excludes=["matplotlib", "PyQt5", "PySide6", "IPython"],
 )
 pyz = PYZ(a.pure)

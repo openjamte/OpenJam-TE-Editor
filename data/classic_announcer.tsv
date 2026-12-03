@@ -1,57 +1,57 @@
-# Classic arcade (NBA Jam TE) calls for On Fire Edition announcer categories.
-# Used by editor/announcer.py. Paths are the named clips from nbajam-arcade-tools (not shipped:
-# they come from your own arcade ROM). Several rows for one category take turns across its lines.
-category	wav
-ON_FIRE_GEN	../../nbajam-arcade-tools/out/nbajamte/sounds/named/He's_on_fire.wav
-ON_FIRE_PS	../../nbajam-arcade-tools/out/nbajamte/sounds/named/He's_on_fire.wav
-EXTRAS_ONFIRE	../../nbajam-arcade-tools/out/nbajamte/sounds/named/He's_on_fire.wav
-HEATING_UP_GEN	../../nbajam-arcade-tools/out/nbajamte/sounds/named/He's_heating_up.wav
-HEATING_UP_GEN	../../nbajam-arcade-tools/out/nbajamte/sounds/named/He's_got_a_hot_hand.wav
-HEATING_UP_GEN	../../nbajam-arcade-tools/out/nbajamte/sounds/named/he's_unconscious.wav
-HEATING_UP_PS	../../nbajam-arcade-tools/out/nbajamte/sounds/named/He's_heating_up.wav
-/^3PT_MADE_/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/from_down_town.wav
-/^3PT_MADE_/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/from_long_range.wav
-/^3PT_MADE_/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/from_the_3_point_line.wav
-/^3PT_MADE_/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/nothing_but_net.wav
-/^3PT_ATT_/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/shoots_for_3.wav
-/^3PT_ATT_/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/he_shoots_from_the_outside.wav
-/^3PT_ATT_/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/out_of_range_launches_a_shot.wav
-/^DUNK_MADE_(GEN|MED|WIDE_OPEN)/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/boom_shakalaka.wav
-/^DUNK_MADE_(GEN|MED|WIDE_OPEN)/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/jams_it_in.wav
-/^DUNK_MADE_(GEN|MED|WIDE_OPEN)/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/slams_it.wav
-/^DUNK_MADE_(GEN|MED|WIDE_OPEN)/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/stuffs_it.wav
-/^DUNK_MADE_(GEN|MED|WIDE_OPEN)/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/kaboom.wav
-/^DUNK_MADE_(GEN|MED|WIDE_OPEN)/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/the_easy_jam.wav
-/^DUNK_MADE_(GEN|MED|WIDE_OPEN)/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/is_it_the_shoes.wav
-/^DUNK_MADE_OVER_(OPP|TOP)/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/razzle_dazzle_incredible_dunk.wav
-/^DUNK_MADE_OVER_(OPP|TOP)/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/monster_jam.wav
-/^DUNK_MADE_OVER_(OPP|TOP)/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/spectacular_dunk.wav
-/^DUNK_MADE_OVER_(OPP|TOP)/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/boom_shakalaka.wav
-/^DUNK_MADE_OVER_(OPP|TOP)/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/take_that!.wav
-ALLEYOOP_MADE_DUNK	../../nbajam-arcade-tools/out/nbajamte/sounds/named/monster_jam.wav
-ALLEYOOP_MADE_DUNK	../../nbajam-arcade-tools/out/nbajamte/sounds/named/boom_shakalaka.wav
-/^(BLOCK_SHOT_|BLOCK_DUNK_|EXTRAS_BLOCKS)/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/rejected!.wav
-/^(BLOCK_SHOT_|BLOCK_DUNK_|EXTRAS_BLOCKS)/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/rejects_the_shot.wav
-/^(BLOCK_SHOT_|BLOCK_DUNK_|EXTRAS_BLOCKS)/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/get_that_outta_here.wav
-/^STEAL_(TURNOVER|LOOSE_BALL)/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/steals_the_ball.wav
-/^STEAL_(TURNOVER|LOOSE_BALL)/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/intercepted!.wav
-/^STEAL_(TURNOVER|LOOSE_BALL)/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/the_turnover!.wav
-/^REBOUND_/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/grabs_the_rebound.wav
-/^(2PT|3PT)_MISS_AIRBALL/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/ugly_shot!.wav
-/^(2PT|3PT)_MISS_AIRBALL/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/terrible_shot!.wav
-/^(2PT|3PT)_MISS_GEN/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/puts_up_a_brick.wav
-/^(2PT|3PT)_MISS_GEN/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/NO_GOOD!.wav
-/^(2PT|3PT)_MISS_GEN/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/wild_shot.wav
-/^2PT_MADE_(GEN|SWISH|JUST_INSIDE)/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/he_scores.wav
-/^2PT_MADE_(GEN|SWISH|JUST_INSIDE)/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/and_it's_good.wav
-/^2PT_MADE_(GEN|SWISH|JUST_INSIDE)/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/great_shot!.wav
-/^2PT_MADE_(GEN|SWISH|JUST_INSIDE)/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/sweet_touch.wav
-/^2PT_MADE_(GEN|SWISH|JUST_INSIDE)/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/nothing_but_net.wav
-/^LAYUP_MADE_/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/lays_it_up.wav
-/^LAYUP_MADE_/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/finger_rolls_it_in.wav
-EXTRAS_BUZZER	../../nbajam-arcade-tools/out/nbajamte/sounds/named/at_the_buzzer.wav
-EXTRAS_BUZZER	../../nbajam-arcade-tools/out/nbajamte/sounds/named/the_nail_in_the_coffin!.wav
-SCORE_STATUS_TIED	../../nbajam-arcade-tools/out/nbajamte/sounds/named/the_score_is_tied.wav
-TONIGHTS_MATCHUP	../../nbajam-arcade-tools/out/nbajamte/sounds/named/tonight's_matchup.wav
-/^(EXTRAS_SHOVES|SHOVE_KD_|SUPER_SHOVE)/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/knocked_to_the_floor.wav
-/^(EXTRAS_SHOVES|SHOVE_KD_|SUPER_SHOVE)/	../../nbajam-arcade-tools/out/nbajamte/sounds/named/ugly_knockdown_ambushed.wav
+# Classic arcade (NBA Jam TE) calls for On Fire Edition announcer categories, used by editor/classic.py.
+# clip: the sample's place in your own TE romset's sound ROM, as editor/arcade/rip_sounds.py names it
+# (bank, phrase); call: what it says. Several rows for one category take turns across its lines.
+category	clip	call
+ON_FIRE_GEN	bank6_39.wav	He's on fire
+ON_FIRE_PS	bank6_39.wav	He's on fire
+EXTRAS_ONFIRE	bank6_39.wav	He's on fire
+HEATING_UP_GEN	bank6_38.wav	He's heating up
+HEATING_UP_GEN	bank6_2a.wav	He's got a hot hand
+HEATING_UP_GEN	bank6_36.wav	he's unconscious
+HEATING_UP_PS	bank6_38.wav	He's heating up
+/^3PT_MADE_/	bank1_31.wav	from down town
+/^3PT_MADE_/	bank1_20.wav	from long range
+/^3PT_MADE_/	bank2_23.wav	from the 3 point line
+/^3PT_MADE_/	bank1_34.wav	nothing but net
+/^3PT_ATT_/	bank6_20.wav	shoots for 3
+/^3PT_ATT_/	bank1_32.wav	he shoots from the outside
+/^3PT_ATT_/	bank7_3a.wav	out of range launches a shot
+/^DUNK_MADE_(GEN|MED|WIDE_OPEN)/	bank1_22.wav	boom shakalaka
+/^DUNK_MADE_(GEN|MED|WIDE_OPEN)/	bank2_2b.wav	jams it in
+/^DUNK_MADE_(GEN|MED|WIDE_OPEN)/	bank5_3d.wav	slams it
+/^DUNK_MADE_(GEN|MED|WIDE_OPEN)/	bank5_3e.wav	stuffs it
+/^DUNK_MADE_(GEN|MED|WIDE_OPEN)/	bank6_27.wav	kaboom
+/^DUNK_MADE_(GEN|MED|WIDE_OPEN)/	bank7_2e.wav	the easy jam
+/^DUNK_MADE_(GEN|MED|WIDE_OPEN)/	bank4_20.wav	is it the shoes
+/^DUNK_MADE_OVER_(OPP|TOP)/	bank6_32.wav	razzle dazzle incredible dunk
+/^DUNK_MADE_OVER_(OPP|TOP)/	bank2_28.wav	monster jam
+/^DUNK_MADE_OVER_(OPP|TOP)/	bank6_31.wav	spectacular dunk
+/^DUNK_MADE_OVER_(OPP|TOP)/	bank1_22.wav	boom shakalaka
+/^DUNK_MADE_OVER_(OPP|TOP)/	bank6_2b.wav	take that!
+ALLEYOOP_MADE_DUNK	bank2_28.wav	monster jam
+ALLEYOOP_MADE_DUNK	bank1_22.wav	boom shakalaka
+/^(BLOCK_SHOT_|BLOCK_DUNK_|EXTRAS_BLOCKS)/	bank7_3d.wav	rejected!
+/^(BLOCK_SHOT_|BLOCK_DUNK_|EXTRAS_BLOCKS)/	bank6_2f.wav	rejects the shot
+/^(BLOCK_SHOT_|BLOCK_DUNK_|EXTRAS_BLOCKS)/	bank5_44.wav	get that outta here
+/^STEAL_(TURNOVER|LOOSE_BALL)/	bank1_28.wav	steals the ball
+/^STEAL_(TURNOVER|LOOSE_BALL)/	bank5_37.wav	intercepted!
+/^STEAL_(TURNOVER|LOOSE_BALL)/	bank4_23.wav	the turnover!
+/^REBOUND_/	bank6_23.wav	grabs the rebound
+/^(2PT|3PT)_MISS_AIRBALL/	bank1_25.wav	ugly shot!
+/^(2PT|3PT)_MISS_AIRBALL/	bank1_23.wav	terrible shot!
+/^(2PT|3PT)_MISS_GEN/	bank1_21.wav	puts up a brick
+/^(2PT|3PT)_MISS_GEN/	bank6_24.wav	NO GOOD!
+/^(2PT|3PT)_MISS_GEN/	bank5_3f.wav	wild shot
+/^2PT_MADE_(GEN|SWISH|JUST_INSIDE)/	bank6_34.wav	he scores
+/^2PT_MADE_(GEN|SWISH|JUST_INSIDE)/	bank2_36.wav	and it's good
+/^2PT_MADE_(GEN|SWISH|JUST_INSIDE)/	bank6_37.wav	great shot!
+/^2PT_MADE_(GEN|SWISH|JUST_INSIDE)/	bank7_3b.wav	sweet touch
+/^2PT_MADE_(GEN|SWISH|JUST_INSIDE)/	bank1_34.wav	nothing but net
+/^LAYUP_MADE_/	bank6_33.wav	lays it up
+/^LAYUP_MADE_/	bank7_30.wav	finger rolls it in
+EXTRAS_BUZZER	bank1_30.wav	at the buzzer
+EXTRAS_BUZZER	bank1_24.wav	the nail in the coffin!
+SCORE_STATUS_TIED	bank1_37.wav	the score is tied
+TONIGHTS_MATCHUP	bank7_3c.wav	tonight's matchup
+/^(EXTRAS_SHOVES|SHOVE_KD_|SUPER_SHOVE)/	bank5_41.wav	knocked to the floor
+/^(EXTRAS_SHOVES|SHOVE_KD_|SUPER_SHOVE)/	bank5_38.wav	ugly knockdown ambushed
