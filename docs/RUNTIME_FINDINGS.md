@@ -315,6 +315,15 @@ reflection, particle, jerseyblendshape.
   frame header into an uninitialised buffer, so a short read at the end of the file decoded as a
   frame with sample rate 0 (divide by zero, now and then).
 - Pure digital silence encodes to nothing; music_replace.py fills with +-1 noise instead.
+- What the game plays, seen in a log of its reads of main_stream.mus (NBAJAM_MUS_LOG=1, a
+  research switch in the SDK's NtReadFile, offsets by the file pointer): the title screen plays the
+  title song from segment 1 on, one segment after another (2.6 s each) - not a two-segment loop;
+  a match plays its own song's run (e.g. 904-925, 2051-2080). The song changes between segments.
+- Keep the file in order. New audio appended at the end with the table and map pointed at it
+  (segments 0 and 1, one long segment each) made a match play the moved segment 0 - the user's
+  track - instead of its own music, and a long segment holds up any change of song. music_replace
+  now writes every segment's audio in table order and keeps the game's segment lengths;
+  intro_song puts the track in segments 1-80.
 - Base game (Dec 2026): title song replaced with the user's track; originals kept as
   main_stream.mus.original (hard link) and bounce.db.before-bulls.
 

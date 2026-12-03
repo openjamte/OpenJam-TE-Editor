@@ -2,8 +2,8 @@
 
 usage: music_replace.py MUS_IN MUS_OUT WAV FIRST_SEG LAST_SEG [--fill loop|silence] [--last-takes-rest]
 
-The title screen loops only the title song's first two segments (0 and 1): for it use
-"0 1 --last-takes-rest", which puts the whole track in them (segment 1 as long as it needs).
+The title screen plays the title song from segment 1 on: for it use "1 80" (intro_song.py does).
+Keep segments at the game's lengths: the game changes song only between segments.
 The game times segments by the map (nbajam.mpf), so pass --mpf MPF_IN MPF_OUT as well.
 
 How the music is stored (NBA JAM: On Fire Edition, xenon/audio/music/pathfinder):
@@ -17,8 +17,10 @@ How the music is stored (NBA JAM: On Fire Edition, xenon/audio/music/pathfinder)
 
 What this does: cuts the WAV (any rate: resampled to 44.1 kHz stereo) into pieces exactly as long
 as the song's segments, encodes each like the originals were (ffmpeg's LAME to MP3, then the
-ealayer3 tool's -E to EALayer3), trims the blocks to the exact length, appends the new segments at
-the end of the file and points the table at them. Everything else in the file is untouched. If the
+ealayer3 tool's -E to EALayer3), trims the blocks to the exact length and writes the file again with
+every segment's audio in table order (the new ones in place of the old), the table and the map
+pointing at them. Out of order - new audio appended at the end - the game played the moved segment
+in place of the match music. If the
 track is shorter than the song it is played again (--fill loop, the default) or followed by
 silence.
 
@@ -46,6 +48,38 @@ def segments(data):
 
 def seg_samples(data, h):
     return struct.unpack_from(">I", data, h + 4)[0] & 0x1FFFFFFF
+
+
+def seg_size(data, s):
+    """Bytes of a segment's audio: its blocks, up to and including the one flagged 0x80."""
+    o = s
+    while True:
+        a = struct.unpack_from(">I", data, o)[0]
+        if (a & 0xFFFFFF) < 8:
+            raise RuntimeError(f"bad block at 0x{o:X}")
+        o += a & 0xFFFFFF
+        if a >> 24 == 0x80:
+            return o - s
+
+
+def in_order(data):
+    """The file rebuilt with every segment's audio in table order (each padded to 128 bytes), as the
+    game's own file is: new audio appended at the end and pointed at is NOT enough - the game then
+    plays a moved segment (the title song's segment 0) in place of the match music. Returns the new
+    file and each segment's new audio offset."""
+    ents = segments(data)
+    first = min(s for _, _, s in ents)
+    out = bytearray(data[:first])
+    offs = []
+    for o, h, s in ents:
+        while len(out) % 128:
+            out.append(0)
+        offs.append(len(out))
+        out += data[s:s + seg_size(data, s)]
+        struct.pack_into(">I", out, o + 8, offs[-1])
+    while len(out) % 128:
+        out.append(0)
+    return out, offs
 
 
 def pcm_of(wav, tmp):
@@ -144,8 +178,8 @@ def main():
             struct.pack_into(">I", data, h + 4, (word & 0xE0000000) | n)     # (same length)
             if k % 10 == 0:
                 print(f"  segment {seg}: {n} samples, {len(body)} bytes")
-    while len(data) % 128:
-        data.append(0)
+    data, offs = in_order(data)
+    placed = [(seg, offs[seg], n) for seg, _, n in placed]
     if mpf:
         # The map's samples table (offset at 0x34, end at 0x38): 8-byte entries, one per segment -
         # [audio offset / 128, duration in ms]. The game times a segment by this duration.
@@ -153,6 +187,8 @@ def main():
         if m[:4] != b"PFDx":
             raise RuntimeError("not a PFDx map")
         table, end = struct.unpack_from(">II", m, 0x34)
+        for seg, off in enumerate(offs):   # every segment moved: the offsets of all of them
+            struct.pack_into(">I", m, table + seg * 8, off // 128)
         for seg, off, n in placed:
             e = table + seg * 8
             if e + 8 > end:
