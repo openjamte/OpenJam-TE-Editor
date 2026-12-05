@@ -9,6 +9,7 @@ or mod where that makes sense:
     rules    gamemode XML: setting + attribute = value
     entry    one archive (.ast) entry: whole new payload (blob) or byte ranges (old -> new)
     bytes    byte ranges of any other same-size file (old bytes are checked before writing)
+    append   bytes added at the end of a file (the classic announcer's calls after the stock bank)
     file     a whole file (blob): anything the above can't describe
     disable  rename a file to <name>.disabled (how the intro video is skipped)
 
@@ -131,6 +132,26 @@ def _same(a, b):
                 return True
 
 
+def _starts_with(path, prefix_path):
+    """Whether the file at path begins with the whole of the file at prefix_path."""
+    n = os.path.getsize(prefix_path)
+    if os.path.getsize(path) < n:
+        return False
+    with open(path, "rb") as fa, open(prefix_path, "rb") as fb:
+        while n > 0:
+            x, y = fa.read(min(n, 1 << 20)), fb.read(min(n, 1 << 20))
+            if x != y:
+                return False
+            n -= len(y)
+    return True
+
+
+def _tail(path, start):
+    with open(path, "rb") as f:
+        f.seek(start)
+        return f.read()
+
+
 # --------------------------------------------------------------------------- byte ranges
 def ranges(old, new):
     """[(offset, old hex, new hex)] covering every difference, or None if too much differs."""
@@ -247,12 +268,19 @@ def diff_attrib(old_path, new_path):
             if x != y:
                 out.append(["%08x" % k[0], "%08x" % k[1], k[2], y.hex(), label])
         # only trust it if those values account for every changed byte
-        data = {"bin": bytearray(a.bin), "vlt": bytearray(a.vlt)}
-        for coll, cls, slot, hexval, _l in out:
-            buf, off, size, _x = sa[(int(coll, 16), int(cls, 16), slot)]
-            data[buf][off:off + size] = bytes.fromhex(hexval)
-        if bytes(data["bin"]) != bytes(b.bin) or bytes(data["vlt"]) != bytes(b.vlt):
+        def reproduces(sets):
+            data = {"bin": bytearray(a.bin), "vlt": bytearray(a.vlt)}
+            for coll, cls, slot, hexval, _l in sets:
+                buf, off, size, _x = sa[(int(coll, 16), int(cls, 16), slot)]
+                data[buf][off:off + size] = bytes.fromhex(hexval)
+            return bytes(data["bin"]) == bytes(b.bin) and bytes(data["vlt"]) == bytes(b.vlt)
+        if not reproduces(out):
             return None
+        # big blocks (a collection's whole Items list) that only repeat the smaller values inside
+        # them: left out, since another game's blocks rarely have the same size
+        small = [r for r in out if len(r[3]) <= 2 * 4096]
+        if len(small) < len(out) and reproduces(small):
+            out = small
         return sorted(out, key=lambda r: r[4])
     finally:
         shutil.rmtree(d1, ignore_errors=True)
@@ -642,6 +670,12 @@ class Builder:
             if r is not None:
                 self.ops.append({"op": "bytes", "file": rel, "ranges": r})
                 return "%d byte range(s)" % len(r)
+        size = os.path.getsize(old)
+        if os.path.getsize(new) > size and _starts_with(new, old):
+            tail = _tail(new, size)
+            self.ops.append({"op": "append", "file": rel, "size": size, "sha1": self.base[rel],
+                             "blob": self.blob(tail)})
+            return "%d KB added at the end" % (len(tail) // 1024)
         self.ops.append({"op": "file", "file": rel, "blob": self.blob(path=new)})
         return "whole file (%d KB)" % (os.path.getsize(new) // 1024)
 
@@ -792,6 +826,24 @@ def apply_patch(patch_path, root, dry=False, log=None):
                         shutil.copyfileobj(src, dst, 1 << 20)
                     os.replace(tmp, path)
                 rep.ok("%s: replaced" % rel)
+                continue
+            if kind == "append":
+                op = ops[0]
+                tail = z.read(op["blob"])
+                have = os.path.getsize(path) if os.path.exists(path) else -1
+                if have == op["size"] + len(tail) and _tail(path, op["size"]) == tail:
+                    rep.ok("%s: already applied" % rel)
+                elif have != op["size"] or sha1_file(path) != op["sha1"]:
+                    rep.skip("%s: not the file the patch adds to (it was changed some other way)" % rel)
+                else:
+                    if not dry:
+                        _backup(path)
+                        tmp = path + ".new"
+                        with open(path, "rb") as src, open(tmp, "wb") as dst:
+                            shutil.copyfileobj(src, dst, 1 << 20)
+                            dst.write(tail)
+                        os.replace(tmp, path)
+                    rep.ok("%s: %d KB added" % (rel, len(tail) // 1024))
                 continue
             if kind == "disable":
                 if os.path.exists(path):

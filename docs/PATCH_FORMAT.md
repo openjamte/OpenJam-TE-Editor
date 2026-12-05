@@ -32,6 +32,7 @@ Each file has exactly one kind of operation, apart from `entry`, which can repea
 | `entry` | `entry, index, blob` or `entry, index, ranges` | One archive entry, matched by name (by position when names repeat). Either a whole new uncompressed payload, or byte ranges. |
 | `archive` | `header, entries: [{name, n, stock} or {name, n, blob}]` | An archive whose entry list changed. `header` is the new header and entry table. Each entry is either `stock` (taken from the target's own unmodified copy, matched by name and occurrence) or a new payload. |
 | `bytes` | `ranges: [[offset, old hex, new hex], ...]` | A same-size file. Nothing is written unless every range's old bytes match. A range that already holds its new bytes is reported as already applied. |
+| `append` | `size, sha1, blob` | Bytes added at the end of a file (the classic announcer's calls after the stock sound bank). Applied only if the file is still `size` bytes with that SHA-1; already applied if it ends with the blob. |
 | `file` | `blob` | A whole file, new or replaced. |
 | `disable` | | Rename the file to `<name>.disabled` (the intro video). |
 
