@@ -1,6 +1,6 @@
 # OpenJam TE Editor
 
-The editor and modding tools for **[OpenJam Tournament Edition](OPENJAM_TE_URL)** (OpenJam TE), a fork
+The editor and modding tools for **[OpenJam Tournament Edition](https://github.com/openjamte/OpenJam-TE)** (OpenJam TE), a fork
 of **[OpenJam](https://github.com/GTTeancum/OpenJam)**, the native PC port of **NBA JAM: On Fire Edition**
 (Xbox 360 / XBLA, 2011). It also works with plain OpenJam; the TE-only parts (the live player swap
 index, the classic arcade heads and announcer) need OpenJam TE.
