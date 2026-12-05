@@ -1,7 +1,9 @@
-# NBA JAM: On Fire Edition — modding tools
+# OpenJam TE Editor
 
-A Windows editor and a set of Python tools for **NBA JAM: On Fire Edition** (Xbox 360 / XBLA, 2011),
-running through **[OpenJam](https://github.com/GTTeancum/OpenJam)**, the native PC port.
+The editor and modding tools for **[OpenJam Tournament Edition](OPENJAM_TE_URL)** (OpenJam TE), a fork
+of **[OpenJam](https://github.com/GTTeancum/OpenJam)**, the native PC port of **NBA JAM: On Fire Edition**
+(Xbox 360 / XBLA, 2011). It also works with plain OpenJam; the TE-only parts (the live player swap
+index, the classic arcade heads and announcer) need OpenJam TE.
 
 It reads and writes the game's own files in place, so everything here also applies to johnz1's
 PS3 mods once OpenJam has installed them.
@@ -47,10 +49,10 @@ The format is described in [docs/PATCH_FORMAT.md](docs/PATCH_FORMAT.md).
 
 ## Setup
 
-**The easy way: `NBAJamEditor.exe`** (no Python needed)
+**The easy way: `OpenJamTE-Editor.exe`** (no Python needed)
 
 1. Install OpenJam and let its Mod Manager unpack your game.
-2. Run `NBAJamEditor.exe`. It looks for the OpenJam game folder in the usual places and asks with
+2. Run `OpenJamTE-Editor.exe`. It looks for the OpenJam game folder in the usual places and asks with
    a folder picker if it can't find it.
 3. The first run reads the game's animation file to build the Gameplay & Animation indexes
    (under a minute). Settings, indexes and `editor.log` go in `%APPDATA%\NBAJamOFETools`.
@@ -64,8 +66,8 @@ choose **More info → Run anyway**.
 2. Run **`setup.bat`** (creates `.venv` and installs Pillow), then **`Editor.bat`**.
    To point it at a specific game folder, copy `config.example.json` to `config.json` and edit it,
    or set the `NBAJAM_GAME` environment variable.
-3. **`build_exe.bat`** builds `dist\NBAJamEditor.exe` with PyInstaller.
-   `NBAJamEditor.exe --selftest out.txt` opens everything read-only and reports what worked.
+3. **`build_exe.bat`** builds `dist\OpenJamTE-Editor.exe` with PyInstaller.
+   `OpenJamTE-Editor.exe --selftest out.txt` opens everything read-only and reports what worked.
 
 Close the game before saving. OpenJam reads these files at start-up, so restart it to see changes.
 
@@ -97,4 +99,4 @@ Close the game before saving. OpenJam reads these files at start-up, so restart 
 - **aluigi** (`nbajamfire.bms`) and **libapt** (feliwir): the archive and Apt layouts.
 - Built with Claude Code.
 
-Not affiliated with or endorsed by EA, the NBA, or Microsoft.
+Not affiliated with or endorsed by OpenJam's authors, EA, Midway, the NBA, or Microsoft.

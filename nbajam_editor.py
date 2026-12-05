@@ -15,7 +15,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "editor"))
 import paths  # noqa: E402
 
-TITLE = "NBA JAM: On Fire Edition Editor"
+TITLE = "OpenJam TE Editor"
 LOG = os.path.join(paths.USER_DIR, "editor.log")
 
 

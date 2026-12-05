@@ -1,4 +1,4 @@
-# PyInstaller spec: one self-contained NBAJamEditor.exe (Python, Tk, Pillow, the editor).
+# PyInstaller spec: one self-contained OpenJamTE-Editor.exe (Python, Tk, Pillow, the editor).
 # Build with build_exe.bat. No game data goes in: only the code and data/attrib_names.txt, the classic announcer map
 # and the arcade rosters (names and addresses, nothing of the arcade game).
 import glob
@@ -21,7 +21,7 @@ a = Analysis(
 pyz = PYZ(a.pure)
 exe = EXE(
     pyz, a.scripts, a.binaries, a.datas, [],
-    name="NBAJamEditor",
+    name="OpenJamTE-Editor",
     console=False,
     upx=False,
 )

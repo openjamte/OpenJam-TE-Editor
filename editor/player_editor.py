@@ -416,7 +416,7 @@ class FieldGrid(ttk.Frame):
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("NBA JAM OFE Editor")
+        self.title("OpenJam TE Editor - NBA JAM: On Fire Edition")
         # A normal window, centred: most of a small screen, at most 1360 x 860 on a big one (the
         # tabs scroll when there's more than fits).
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
