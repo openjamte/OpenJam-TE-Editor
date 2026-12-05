@@ -8,6 +8,9 @@ ant_scripts = [(p, "ant/scripts") for p in glob.glob("ant/scripts/*.py")]
 a = Analysis(
     ["nbajam_editor.py"],
     pathex=[".", "editor", "editor/arcade", "ant/scripts"],
+    # the game's music encoder (github driftyz700/ealayer3-nfsw, BSD; built locally, see
+    # docs/RUNTIME_FINDINGS.md, Music) for the Music tab's title song, when it has been built
+    binaries=[(p, ".") for p in glob.glob("editor/ealayer3.exe")],
     # classic.py: the announcer map, and the arcade rosters rip_sprites names heads by (it looks
     # beside itself, which in the exe is the bundle's top)
     datas=[("data/attrib_names.txt", "data"), ("data/classic_announcer.tsv", "data")]
@@ -15,7 +18,7 @@ a = Analysis(
     # used by the index scripts, which run from source files at first launch
     hiddenimports=["build_indexes", "player_editor", "jampatch", "patch_window", "texture_browser", "live", "live_panel", "numpy", "antfile", "antdat", "antref", "common", "kinds",
                    "sqlite3", "json", "uuid", "shutil", "collections", "PIL.DdsImagePlugin", "PIL.ImageTk",
-                   "classic", "rip_sprites", "rip_sounds", "romset", "announcer", "teampack"],
+                   "classic", "intro_song", "music_replace", "rip_sprites", "rip_sounds", "romset", "announcer", "teampack"],
     excludes=["matplotlib", "PyQt5", "PySide6", "IPython"],
 )
 pyz = PYZ(a.pure)

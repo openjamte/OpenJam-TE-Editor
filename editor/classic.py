@@ -8,6 +8,11 @@ is shipped: the editor reads the zips you point it at).
 
 GAME_ROOT is the base game's folder or a mod's (the files go in that folder only).
 
+Instead of a romset, either command also takes a ready-made pack (`classic.py pack`):
+    python classic.py pack GAME_ROOT nbajam.zip nbajamte.zip OUT_DIR
+writes OUT_DIR/classic_heads.zip (dlc_textures/<texture>.dds, the heads as installed in GAME_ROOT)
+and OUT_DIR/classic_announcer.zip (the calls' clips, bankN_XX.wav), which install with no romset.
+
 Heads: the arcade head of each of 30 players is ripped (16 directions) and, for each of the 11
 faces of the player's 1024 x 512 head texture, the matching direction is scaled up pixel-sharp
 into the box the game's own photo head fills there. The sheets go in GAME_ROOT/dlc_textures as
@@ -88,18 +93,32 @@ def sheet(orig, head_dir):
     return out
 
 
-def _check_zip(path, want):
+def _pack_names(path):
     import zipfile
+    with zipfile.ZipFile(path) as z:
+        return z.namelist()
+
+
+def is_heads_pack(path):
+    return any(n.startswith("dlc_textures/") and n.endswith(".dds") for n in _pack_names(path))
+
+
+def is_announcer_pack(path):
+    return any(n.startswith("bank") and n.endswith(".wav") for n in _pack_names(path))
+
+
+def _check_zip(path, want):
     if not path or not os.path.isfile(path):
         raise ValueError("Pick your %s (a MAME romset)." % want)
-    with zipfile.ZipFile(path) as z:
-        names = [n.lower() for n in z.namelist()]
+    names = [n.lower() for n in _pack_names(path)]
     if not any("ug12" in n for n in names) or not any("u12" in n for n in names):
         raise ValueError("%s doesn't look like the arcade NBA Jam romset (%s)." % (os.path.basename(path), want))
 
 
 def install_heads(root, nbajam_zip, say=print):
     """The classic heads into root/dlc_textures. Returns how many textures were written."""
+    if nbajam_zip and os.path.isfile(nbajam_zip) and is_heads_pack(nbajam_zip):
+        return _install_heads_pack(root, nbajam_zip, say)
     import rip_sprites
     import teampack
     _check_zip(nbajam_zip, "nbajam.zip")
@@ -136,6 +155,26 @@ def install_heads(root, nbajam_zip, say=print):
     return made
 
 
+def _install_heads_pack(root, pack, say):
+    """A classic_heads.zip: its dlc_textures/*.dds, as they are, into root/dlc_textures."""
+    import zipfile
+    out_dir = os.path.join(root, "dlc_textures")
+    os.makedirs(out_dir, exist_ok=True)
+    made = 0
+    with zipfile.ZipFile(pack) as z:
+        for n in z.namelist():
+            name = n[len("dlc_textures/"):]
+            if not n.startswith("dlc_textures/") or not name.endswith(".dds") or "/" in name:
+                continue
+            dst = os.path.join(out_dir, name)
+            with open(dst + ".new", "wb") as f:
+                f.write(z.read(n))
+            os.replace(dst + ".new", dst)   # a new file: a mod's copy may be shared with the game
+            made += 1
+    say("%d classic head(s) in %s" % (made, out_dir))
+    return made
+
+
 def remove_heads(root, say=print):
     d = os.path.join(root, "dlc_textures")
     n = 0
@@ -167,13 +206,22 @@ def install_announcer(root, te_zip, say=print):
     """TE's calls in place of the announcer's lines. Returns how many lines were replaced."""
     import announcer
     import rip_sounds
-    _check_zip(te_zip, "nbajamte.zip")
+    pack = bool(te_zip and os.path.isfile(te_zip) and is_announcer_pack(te_zip))
+    if not pack:
+        _check_zip(te_zip, "nbajamte.zip")
     with tempfile.TemporaryDirectory() as tmp:
         say("Reading the arcade calls from %s ..." % os.path.basename(te_zip))
         import contextlib
         import io
-        with contextlib.redirect_stdout(io.StringIO()):
-            rip_sounds.rip(te_zip, tmp)
+        import zipfile
+        if pack:
+            with zipfile.ZipFile(te_zip) as z:
+                for n in z.namelist():
+                    if n.startswith("bank") and n.endswith(".wav") and "/" not in n:
+                        z.extract(n, tmp)
+        else:
+            with contextlib.redirect_stdout(io.StringIO()):
+                rip_sounds.rip(te_zip, tmp)
         mapping, missing = [], set()
         for cat, clip in te_map():
             p = os.path.join(tmp, clip)
@@ -187,6 +235,36 @@ def install_announcer(root, te_zip, say=print):
             raise ValueError("None of the calls were found - is %s Tournament Edition?" % os.path.basename(te_zip))
         done = announcer.apply(root, mapping, log=say)
     return len(done)
+
+
+def make_packs(root, nbajam_zip, te_zip, out_dir, say=print):
+    """classic_heads.zip (the heads installed in root, else made from nbajam.zip) and
+    classic_announcer.zip (TE's calls, from nbajamte.zip) in out_dir."""
+    import zipfile
+    import contextlib
+    import io
+    import rip_sounds
+    os.makedirs(out_dir, exist_ok=True)
+    if not heads_installed(root):
+        install_heads(root, nbajam_zip, say)
+    d = os.path.join(root, "dlc_textures")
+    heads = os.path.join(out_dir, "classic_heads.zip")
+    with zipfile.ZipFile(heads, "w", zipfile.ZIP_DEFLATED) as z:
+        for name in texture_names():
+            p = os.path.join(d, name + ".dds")
+            if os.path.exists(p):
+                z.write(p, "dlc_textures/" + name + ".dds")
+    _check_zip(te_zip, "nbajamte.zip")
+    calls = os.path.join(out_dir, "classic_announcer.zip")
+    with tempfile.TemporaryDirectory() as tmp:
+        with contextlib.redirect_stdout(io.StringIO()):
+            rip_sounds.rip(te_zip, tmp)
+        with zipfile.ZipFile(calls, "w", zipfile.ZIP_DEFLATED) as z:
+            for clip in sorted({clip for _, clip in te_map()}):
+                if os.path.exists(os.path.join(tmp, clip)):
+                    z.write(os.path.join(tmp, clip), clip)
+    say("wrote %s and %s" % (heads, calls))
+    return heads, calls
 
 
 def announcer_installed(root):
@@ -203,6 +281,8 @@ if __name__ == "__main__":
         install_heads(a[1], a[2])
     elif a[0] == "announcer":
         install_announcer(a[1], a[2])
+    elif a[0] == "pack":
+        make_packs(a[1], a[2], a[3], a[4])
     elif a[0] == "remove-heads":
         remove_heads(a[1])
     elif a[0] == "status":

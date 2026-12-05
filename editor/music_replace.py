@@ -24,7 +24,8 @@ in place of the match music. If the
 track is shorter than the song it is played again (--fill loop, the default) or followed by
 silence.
 
-Needs ffmpeg on the PATH and ealayer3.exe (EALAYER3 environment variable, or beside this file).
+Needs ffmpeg (on the PATH, FFMPEG, or beside the editor) and ealayer3.exe (EALAYER3, beside this file,
+or inside the packaged editor).
 """
 import os
 import struct
@@ -82,20 +83,49 @@ def in_order(data):
     return out, offs
 
 
+# No console windows from the packaged editor (a windowed exe).
+NO_WINDOW = {"creationflags": 0x08000000} if os.name == "nt" else {}
+
+
+def _beside_us(name):
+    """Where a helper exe can be: in the packaged editor, beside the editor's exe, beside this file."""
+    for d in (getattr(sys, "_MEIPASS", None), os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else None,
+              os.path.dirname(os.path.abspath(__file__))):
+        if d and os.path.isfile(os.path.join(d, name)):
+            return os.path.join(d, name)
+    return None
+
+
+def find_ffmpeg():
+    import shutil
+    found = os.environ.get("FFMPEG") or shutil.which("ffmpeg") or _beside_us("ffmpeg.exe")
+    if not found:
+        raise RuntimeError("ffmpeg is needed to read the song. Install it (in a terminal: winget install ffmpeg), "
+                           "or put ffmpeg.exe beside the editor, then try again.")
+    return found
+
+
+def find_ealayer3():
+    found = os.environ.get("EALAYER3") or _beside_us("ealayer3.exe")
+    if not found:
+        raise RuntimeError("ealayer3.exe (the game's music encoder) is missing.")
+    return found
+
+
 def pcm_of(wav, tmp):
     raw = os.path.join(tmp, "track.raw")
-    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", wav, "-ar", str(RATE), "-ac", "2",
-                    "-f", "s16le", raw], check=True)
+    subprocess.run([find_ffmpeg(), "-hide_banner", "-loglevel", "error", "-y", "-i", wav, "-ar", str(RATE), "-ac", "2",
+                    "-f", "s16le", raw], check=True, **NO_WINDOW)
     return open(raw, "rb").read()
 
 
 def encode(pcm, tmp, ealayer3, n):
     raw, mp3 = os.path.join(tmp, f"s{n}.raw"), os.path.join(tmp, f"s{n}.mp3")
     open(raw, "wb").write(pcm)
-    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "s16le", "-ar", str(RATE), "-ac", "2",
+    subprocess.run([find_ffmpeg(), "-hide_banner", "-loglevel", "error", "-y", "-f", "s16le", "-ar", str(RATE), "-ac", "2",
                     "-i", raw, "-c:a", "libmp3lame", "-b:a", "192k", "-write_xing", "0", "-id3v2_version", "0", mp3],
-                   check=True)
-    subprocess.run([ealayer3, "-E", mp3, "--two-files", "-b-"], check=True, cwd=tmp, capture_output=True)
+                   check=True, **NO_WINDOW)
+    subprocess.run([ealayer3, "-E", mp3, "--two-files", "-b-"], check=True, cwd=tmp, capture_output=True, **NO_WINDOW)
     body = open(mp3[:-4] + ".ealayer3", "rb").read()
     return body
 
@@ -124,8 +154,8 @@ def trim(body, want):
     return bytes(out)
 
 
-def main():
-    args = sys.argv[1:]
+def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
     fill = "loop"
     mpf = None   # --mpf IN OUT: the map (nbajam.mpf) gets the new segments' offsets and durations
     if "--mpf" in args:
@@ -140,7 +170,7 @@ def main():
         fill = args[i + 1]
         del args[i:i + 2]
     mus_in, mus_out, wav, first, last = args[0], args[1], args[2], int(args[3]), int(args[4])
-    ealayer3 = os.environ.get("EALAYER3") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "ealayer3.exe")
+    ealayer3 = find_ealayer3()
     data = bytearray(open(mus_in, "rb").read())
     ents = segments(data)
     lengths = [seg_samples(data, ents[i][1]) for i in range(first, last + 1)]

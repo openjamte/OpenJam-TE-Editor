@@ -1090,7 +1090,7 @@ class App(tk.Tk):
         hf = ttk.LabelFrame(tab, text="Classic heads (31 legends: Ewing, Pippen, Drexler, Robinson, Malone...)",
                             padding=6)
         hf.pack(anchor="w", fill="x", pady=(0, 8))
-        ttk.Label(hf, text="Needs nbajam.zip (NBA Jam, 1993). Each legend's face becomes his arcade head, pixel-sharp, "
+        ttk.Label(hf, text="Needs nbajam.zip (NBA Jam, 1993) or a classic_heads.zip. Each legend's face becomes his arcade head, pixel-sharp, "
                   "on his body. Game's faces puts the HD faces back.", foreground="#888", wraplength=620,
                   justify="left").pack(anchor="w")
         bar = ttk.Frame(hf)
@@ -1102,7 +1102,7 @@ class App(tk.Tk):
         af = ttk.LabelFrame(tab, text="Classic announcer (\"He's on fire!\", \"Boomshakalaka!\", \"From downtown!\")",
                             padding=6)
         af.pack(anchor="w", fill="x")
-        ttk.Label(af, text="Needs nbajamte.zip (NBA Jam Tournament Edition). The arcade calls replace On Fire "
+        ttk.Label(af, text="Needs nbajamte.zip (NBA Jam Tournament Edition) or a classic_announcer.zip. The arcade calls replace On Fire "
                   "Edition's lines for the same moments; the game's own recordings are kept, and the F10 panel's "
                   "Sound page switches between Classic and Original.", foreground="#888", wraplength=620,
                   justify="left").pack(anchor="w")
@@ -1121,8 +1121,8 @@ class App(tk.Tk):
 
     def _romset(self, title, name):
         from tkinter import filedialog
-        return filedialog.askopenfilename(title="%s - pick your %s" % (title, name),
-                                          filetypes=[("MAME romset", "*.zip"), ("All files", "*.*")])
+        return filedialog.askopenfilename(title="%s - pick your %s or a classic pack" % (title, name),
+                                          filetypes=[("MAME romset or classic pack", "*.zip"), ("All files", "*.*")])
 
     def _classic_job(self, work, title):
         if not self.model:

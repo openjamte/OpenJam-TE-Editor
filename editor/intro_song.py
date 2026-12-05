@@ -79,11 +79,17 @@ def set_intro(root, audio, say=print):
     # log of the game's reads of the file showed it). So the track goes into segments 1-80 at their
     # own lengths (played again to fill them); segment 0 stays the game's own. One long segment
     # instead held up every change of song - and moved, it was played in place of the match music.
-    tool = os.path.join(HERE, "music_replace.py")
-    r = subprocess.run([sys.executable, tool, mus_orig, mus + ".new", audio, "1", "80",
-                        "--mpf", mpf_orig, mpf + ".new"], capture_output=True, text=True)
-    if r.returncode:
-        raise RuntimeError(r.stderr.strip() or r.stdout.strip())
+    # In this process (the packaged editor has no Python to run it with).
+    import contextlib
+    import io
+    import music_replace
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            music_replace.main([mus_orig, mus + ".new", audio, "1", "80", "--mpf", mpf_orig, mpf + ".new"])
+    except SystemExit as ex:
+        raise RuntimeError(str(ex.code))
+    except subprocess.CalledProcessError as ex:
+        raise RuntimeError("couldn't encode %s (%s failed)" % (os.path.basename(audio), os.path.basename(ex.cmd[0])))
     os.replace(mus + ".new", mus)
     os.replace(mpf + ".new", mpf)
     set_title_track_on(root, True)
