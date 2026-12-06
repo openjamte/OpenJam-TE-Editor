@@ -265,13 +265,18 @@ GAME_REF = "game:"
 
 class Pictures:
     """A game/mod's player pictures by texture name, where the game finds them: OpenJam's DLC
-    faces (dlc_textures/<name>.dds, the mod's then the base game's) first, then the roster
-    update's own textures (entries of rend_roster_update_big.ast), then ge_player_big.ast."""
+    faces (dlc_textures/<name>.dds, the mod's then the base game's; not the classic arcade
+    heads) first, then the roster update's own textures (entries of rend_roster_update_big.ast),
+    then ge_player_big.ast."""
 
     def __init__(self, root, ta=None):
         import textures
         pe = _pe()
         self.dirs = [os.path.join(root, "dlc_textures"), os.path.join(pe.GAME, "dlc_textures")]
+        # the classic arcade heads (classic.py) are a switch on top of the faces, not the faces:
+        # a team pack carries, and an import copies, the game's own photo
+        import classic
+        self.classic = set(classic.texture_names())
         self.ta = ta or textures.TexArchive(os.path.join(root, PLAYER_TEX))
         self.idx = tex_index(self.ta)
         self.ru, self.ru_entries = None, {}
@@ -283,6 +288,8 @@ class Pictures:
                                if e["name"].upper() != "ATTRIBDB_BIG" and not e["name"].upper().startswith("PLSH")}
 
     def _dds(self, name):
+        if name.lower() in self.classic:
+            return None
         for d in self.dirs:
             f = os.path.join(d, name.lower() + ".dds")
             if os.path.exists(f):
