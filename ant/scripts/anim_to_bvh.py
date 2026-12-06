@@ -299,14 +299,14 @@ def write_bvh(out, joints, t_def, q_def, rot_names, vec_names, frames, fps):
     open(out, "w", newline="\n").write("\n".join(lines) + "\n")
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("export")
     ap.add_argument("out_dir")
     ap.add_argument("--fps", type=float, default=30.0)
     ap.add_argument("--min-cover", type=float, default=0.75,
                     help="recorded files: minimum share of a clip's frames seen")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     af = AntFile(common.F)
     rigs = load_rigs(af)
     layouts = clip_layouts(af)

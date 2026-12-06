@@ -54,6 +54,7 @@ The editor and modding tools for **[OpenJam TE](https://github.com/openjamte/Ope
 ## Using the editor
 
 - **Pick the base game or an installed mod** at the top. Changes go into that one only.
+- **New mod...** next to it starts your own mod: a copy of the base game as it is now (hard links, so no extra disk space), listed in the game's mod picker (LT+Y on the main menu).
 - **Every save keeps a backup.** The changed file's original stays beside it as `.original`.
 - **Restore originals** puts back every file that has a `.original`.
 - Each tab has its own **Reset ... to stock** button.
@@ -88,6 +89,13 @@ The editor and modding tools for **[OpenJam TE](https://github.com/openjamte/Ope
   - Which dunk, layup or shot each package plays
   - Dunk playback speed and height
   - 20 categories, more than 382,000 values
+- **Animations** (the clips come from the running game, once: **Get them from the game...**)
+  - All 587 player animations, by kind: dunks, shots, passes, taunts, reactions...
+  - **View in 3D**: any player (head, jersey, body) doing the chosen clips, in your web browser
+  - **Open in Blender** / **Export for Blender (.glb)**: a rigged, skinned player with one action per clip. **Export as BVH** too.
+  - **Put into the game**: in Blender, change the action, then File › Export › glTF 2.0 (.glb). Pick the game clip it replaces, then **Replace the selected clip with...**
+    - OpenJam TE plays your clip from the next start of the game (it reads `anim_replace.bin` beside the exe; the list is `anim_replace.json` in the game folder, the files in `anim_mods`).
+    - Blender's scene runs at the game's 30 fps, so a clip comes back key for key.
 - **Music**
   - Tick the soundtrack songs to play.
   - **Title song › Use my own track...**: your own song (MP3, WAV...) on the title screen.
@@ -151,6 +159,8 @@ The editor and modding tools for **[OpenJam TE](https://github.com/openjamte/Ope
 | `editor/tdb.py`, `editor/savefile.py` | Read and write `bounce.db` and save files (EA TDB) |
 | `editor/apt_dump.py` | Disassemble menu scripts, with constant pools resolved |
 | `ant/scripts/report.py`, `validate.py` | Parse and check the ANT gameplay / animation file |
+| `ant/scripts/player_gltf.py`, `player_viewer_html.py` | A player with clips as a .glb (Blender), or a 3D viewer page |
+| `ant/scripts/anim_to_bvh.py`, `bvh_to_anim.py` | Clips to BVH; BVH or .glb clips back into the game (`anim_replace.bin`) |
 | `ant/scripts/all_720.py` | The "every dunk is a 720" demo (`apply` / `restore`) |
 | `tools/xiso.py` | List and extract files from an Xbox 360 disc image (the 2010 NBA JAM) |
 | `tools/unpack_ast.py` | Unpack any `.ast` archive (zlib or RefPack) |
@@ -165,6 +175,7 @@ The editor and modding tools for **[OpenJam TE](https://github.com/openjamte/Ope
 - **Falkrian**: the first ATTRIBDB editor.
 - **aluigi** (`nbajamfire.bms`) and **libapt** (feliwir): the archive and Apt layouts.
 - **ealayer3** (driftyz700/ealayer3-nfsw, BSD): the music encoder in the exe.
+- **three.js** (MIT): the Animations tab's 3D view.
 - Built with Claude Code.
 
 ---

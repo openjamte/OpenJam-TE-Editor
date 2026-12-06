@@ -28,6 +28,7 @@ import attrib_edit  # noqa: E402
 import fe_tweaks  # noqa: E402
 import ant_edit  # noqa: E402
 import ant_categories  # noqa: E402
+import anim_tab  # noqa: E402
 import interesting  # noqa: E402
 import attrib_categories  # noqa: E402
 from bgfa import Archive  # noqa: E402
@@ -432,6 +433,7 @@ class App(tk.Tk):
         self.target = ttk.Combobox(top, state="readonly", width=70, values=[t[0] for t in self.tlist])
         self.target.pack(side="left", padx=6)
         self.target.bind("<<ComboboxSelected>>", lambda e: self.load())
+        ttk.Button(top, text="New mod...", command=self.new_mod).pack(side="left")
         ttk.Button(top, text="Textures...", command=self.open_textures).pack(side="right")
         ttk.Button(top, text="Patches...", command=self.open_patches).pack(side="right", padx=6)
         # "Live..." (live_panel.py: head size / animation / Big Head in the running game from
@@ -454,6 +456,7 @@ class App(tk.Tk):
         self.build_rules(ttk.Frame(self.nb, padding=6))
         self.build_advanced(ttk.Frame(self.nb, padding=6))
         self.build_dunks(ttk.Frame(self.nb, padding=6))
+        self.animations = anim_tab.AnimationsTab(self, ttk.Frame(self.nb, padding=6))
         self.build_music(self.scroll_tab("Music"))
         self.build_classic(self.scroll_tab("Classic arcade"))
         self.build_mods(self.scroll_tab("Modifications"))
@@ -2030,6 +2033,38 @@ class App(tk.Tk):
     def reload_after_patch(self):
         self.model = self.roster = self.ruleset = self.ant = None
         self.load()
+
+    # ---------------------------------------------------------------- mods
+    def new_mod(self, name=None):
+        """A new mod: the base game as it is now (newmod.py, hard links: no space), listed for
+        the game's mod picker; then it's opened here to change."""
+        from tkinter import simpledialog
+        import newmod
+        import teampack
+        if name is None:
+            name = simpledialog.askstring("New mod", "A name for the new mod (it starts as the base game):",
+                                          parent=self)
+        name = " ".join((name or "").split())
+        if not name:
+            return
+        mod_id = teampack.slug(name).lower()
+        if os.path.exists(os.path.join(GAME, "mods", mod_id)):
+            messagebox.showinfo("New mod", "There is a mod called %s already." % mod_id)
+            return
+        if self.dirty() and not messagebox.askyesno("Unsaved", "Discard unsaved changes?"):
+            return
+
+        def done(dst):
+            self.tlist = targets()
+            self.target["values"] = [t[0] for t in self.tlist]
+            want = os.path.join(dst, REL)
+            i = next((k for k, (_n, pth) in enumerate(self.tlist) if os.path.normcase(pth) == os.path.normcase(want)), 0)
+            self.target.current(i)
+            self.model = self.roster = None
+            self.load()
+            self.status.config(text="New mod %s: change it here; the game's mod picker (LT+Y on the main menu) "
+                               "starts it." % name)
+        self._job(lambda say: newmod.create(GAME, mod_id, name, say=say), done, "Making the mod %s..." % name)
 
     # ---------------------------------------------------------------- common
     def dirty(self):

@@ -147,6 +147,15 @@ def selftest(out_path):
     check("saves", saves)
     check("dunk choosers", lambda: "%d clips" % len(app.ant.dunk_clips))
 
+    def animations():
+        import os as _os
+        import player_viewer_html
+        a = app.animations
+        a.load()
+        three = _os.path.exists(_os.path.join(player_viewer_html.DEFAULT_THREE, "build", "three.module.min.js"))
+        return "%d clips, %d heads, three.js %s" % (len(a.names), len(a.player["values"]), "found" if three else "MISSING")
+    check("animations", animations)
+
     def patches():
         import tempfile
         import jampatch

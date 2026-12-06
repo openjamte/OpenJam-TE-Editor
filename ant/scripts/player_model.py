@@ -26,12 +26,19 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "..", "editor"))
 import bgfa  # noqa: E402
 
-ARCHIVE = r"C:\Users\you\Games\OpenJam\app\OpenJam-v1.2.1-win64\data\xenon\bigs\ge_player_big.ast.original"
+sys.path.insert(0, os.path.join(HERE, "..", ".."))
+import paths  # noqa: E402
+
+
+def default_archive():
+    """The game's player models: the stock copy if the editor has kept one."""
+    f = os.path.join(paths.GAME_ROOT, "data", "xenon", "bigs", "ge_player_big.ast")
+    return f + ".original" if os.path.exists(f + ".original") else f
 
 
 class Parts:
-    def __init__(self, path=ARCHIVE):
-        self.a = bgfa.Archive(path)
+    def __init__(self, path=None):
+        self.a = bgfa.Archive(path or default_archive())
         self.by = {e["name"]: e for e in self.a.entries}
 
     def raw(self, name):

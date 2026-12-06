@@ -10,8 +10,12 @@ The page holds the game's content: keep it local.
 import argparse
 import base64
 import os
+import sys
 
-DEFAULT_THREE = r"C:\Users\you\projects\testgame\node_modules\three"
+# three.js (MIT): the files the page needs, kept in ant/viewer/three (in the exe too)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+import paths  # noqa: E402
+DEFAULT_THREE = os.path.join(paths.CODE_ROOT, "ant", "viewer", "three")
 
 PAGE = r"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>NBA JAM OFE player viewer</title>
@@ -165,12 +169,12 @@ def b64(path, fix=None):
     return base64.b64encode(s.encode("utf-8")).decode()
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("glb")
     ap.add_argument("out")
     ap.add_argument("--three", default=DEFAULT_THREE)
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     t = a.three
     page = (PAGE
             .replace("__THREE__", b64(os.path.join(t, "build", "three.module.min.js")))

@@ -111,7 +111,7 @@ def tex_image(parts, name):
     return textures.to_image(parts.raw(name)).convert("RGBA")
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
     ap.add_argument("--player", required=True, help="e.g. KOBE_BRYANT (head/ textures prefix)")
@@ -123,7 +123,8 @@ def main():
     ap.add_argument("--shoes", default="AVERAGE_SHOES", help="MODEL[:TEXTURE]")
     ap.add_argument("--clips", nargs="*", default=[], help="clip names from the export file")
     ap.add_argument("--all-clips", action="store_true")
-    a = ap.parse_args()
+    ap.add_argument("--export", default=EXPORT, help="the clips exported from the game (anim_export.bin)")
+    a = ap.parse_args(argv)
 
     af = AntFile(common.F)
     joints, t_def, q_def, rot, vec = ab.rig_info(af, ab.RIG)
@@ -152,7 +153,11 @@ def main():
     mat_skin = g.material("skin", color=(*skin, 1.0))
     # the whole atlas goes in: the viewer picks front / side / back cells by camera angle
     mat_head = g.material("head", g.image(head_full, "head_atlas"), blend=True, double=True)
-    jersey_tex = "%s_JERSEY_CM" % a.jersey if a.jersey else None
+    # a player's own jersey (BRYANT_HOME -> BRYANT_HOME_JERSEY_CM) or any texture by its full name
+    # (a team's, DAL_CURRENT_HOME_CM)
+    jersey_tex = None
+    if a.jersey:
+        jersey_tex = a.jersey + "_JERSEY_CM" if a.jersey + "_JERSEY_CM" in parts.by else a.jersey
     mat_jersey = g.material("jersey", g.image(tex_image(parts, jersey_tex), "jersey") if jersey_tex else None,
                             color=(1, 1, 1, 1) if jersey_tex else (0.75, 0.15, 0.12, 1), double=True)
     shoe_model, _, shoe_tex = a.shoes.partition(":")
@@ -199,7 +204,7 @@ def main():
         layouts = ab.clip_layouts(af)
         want = set(a.clips)
         latest = {}
-        for aid, _p, _k, _nr, _nv, frames in ab.clips(EXPORT):
+        for aid, _p, _k, _nr, _nv, frames in ab.clips(a.export):
             name, layout = layouts.get(aid, (None, None))
             if layout and layout[0] == ab.RIG and (a.all_clips or name in want):
                 latest[name] = (layout, frames)
